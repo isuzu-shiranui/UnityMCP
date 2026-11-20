@@ -75,7 +75,9 @@ public static class JobsCommand
                 : $"job {id} was still running after {Format(timeout)}s. It keeps running in the "
                   + "Editor; poll it again, or read why it is stuck in the notice above.");
 
-            return 4;
+            return outcome.Unreachable is not null
+                ? EditorHold.TimedOut
+                : EditorHold.Report(context, await EditorHold.Read(context, outcome.Instance));
         }
 
         var last = outcome.Last!;

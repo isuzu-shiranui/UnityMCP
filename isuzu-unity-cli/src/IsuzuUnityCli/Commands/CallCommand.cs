@@ -149,7 +149,9 @@ public static class CallCommand
                 ? $"job {jobId} could not be reached when the {Format(timeout)}s wait ran out. {outcome.Unreachable}"
                 : $"job {jobId} is still running after {Format(timeout)}s and keeps running in the Editor. "
                   + $"isuzu-unity-cli jobs {jobId} --wait picks it up again.");
-            return 4;
+            return outcome.Unreachable is not null
+                ? EditorHold.TimedOut
+                : EditorHold.Report(context, await EditorHold.Read(context, outcome.Instance));
         }
 
         var last = outcome.Last!;
@@ -212,7 +214,9 @@ public static class CallCommand
             context.Err.WriteLine(outcome.Unreachable is not null
                 ? $"The Editor could not be reached when the {Format(timeout)}s wait for play mode to {action} ran out. {outcome.Unreachable}"
                 : $"Play mode had not finished changing after {Format(timeout)}s. play_mode_status shows where it is.");
-            return 4;
+            return outcome.Unreachable is not null
+                ? EditorHold.TimedOut
+                : EditorHold.Report(context, await EditorHold.Read(context, outcome.Instance));
         }
 
         var last = outcome.Last!;

@@ -111,4 +111,170 @@ namespace UnityMCP.Editor.Core
             return groups;
         }
     }
+
+    /// <summary>
+    /// What one MCP connection is offered: the groups, the names taken out, and whether only
+    /// read-only tools remain. Read from the query string of the URL the client was given.
+    /// </summary>
+    /// <remarks>
+    /// Groups narrow <c>tools/list</c> only, as they always have. An excluded tool, or one hidden
+    /// by <c>readonly</c>, is also refused on <c>tools/call</c>: the person who wrote the URL
+    /// asked for the tool to be off, and a model can call a name it remembers from another
+    /// session. This is not a security boundary. The same token calls every tool over
+    /// <c>/tools/&lt;name&gt;</c>, so it keeps a tool out of a model's hands, not out of a
+    /// program's.
+    /// </remarks>
+    internal sealed class McpToolFilter
+    {
+        /// <summary>The tools a client needs to follow a call that became a job.</summary>
+        public static readonly string[] JobHelpers = { "job_status", "job_wait", "job_cancel" };
+
+        public static readonly McpToolFilter None = new(Array.Empty<string>(), Array.Empty<string>(), false);
+
+        private readonly string[] excluded;
+
+        public McpToolFilter(IReadOnlyList<string> groups, IReadOnlyList<string> excluded, bool readOnly)
+        {
+            this.Groups = groups ?? Array.Empty<string>();
+            this.excluded = (excluded ?? Array.Empty<string>()).OrderBy(e => e, StringComparer.Ordinal).ToArray();
+            this.ReadOnly = readOnly;
+        }
+
+        public IReadOnlyList<string> Groups { get; }
+
+        public IReadOnlyList<string> Excluded => this.excluded;
+
+        public bool ReadOnly { get; }
+
+        /// <summary>Whether this narrows anything beyond the groups.</summary>
+        public bool Restricts => this.ReadOnly || this.excluded.Length > 0;
+
+        /// <summary>A stable name for the selection, for caching what it renders to.</summary>
+        public string Key =>
+            string.Join(",", this.Groups.OrderBy(g => g, StringComparer.Ordinal))
+            + "|" + string.Join(",", this.excluded)
+            + "|" + (this.ReadOnly ? "ro" : "rw");
+
+        /// <summary>
+        /// Reads <c>group</c>, <c>exclude</c> and <c>readonly</c> as they arrive in a query string.
+        /// </summary>
+        /// <param name="error">Why the query was refused, or null.</param>
+        public static McpToolFilter Parse(string groupQuery, string excludeQuery, string readOnlyQuery, out string error)
+        {
+            error = null;
+
+            var groups = McpToolGroups.Parse(groupQuery, out var unknown);
+            if (unknown.Count > 0)
+            {
+                error = $"Unknown tool group '{unknown[0]}'. Known: {string.Join(", ", McpToolGroups.Known)}.";
+                return None;
+            }
+
+            // Names are not checked against the catalog: which tools exist depends on the
+            // packages a project has, and a URL that turns off timeline_* has to keep working
+            // in a project without Timeline.
+            var excluded = (excludeQuery ?? string.Empty)
+                .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(e => e.Trim())
+                .Where(e => e.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            var readOnly = false;
+            var flag = (readOnlyQuery ?? string.Empty).Trim().ToLowerInvariant();
+
+            switch (flag)
+            {
+                case "":
+                case "0":
+                case "false":
+                    break;
+
+                case "1":
+                case "true":
+                    readOnly = true;
+                    break;
+
+                default:
+                    error = $"readonly takes 1 or 0, not '{readOnlyQuery}'.";
+                    return None;
+            }
+
+            return new McpToolFilter(groups, excluded, readOnly);
+        }
+
+        /// <summary>Whether <c>tools/list</c> shows the tool.</summary>
+        public bool Lists(string name, string group, bool safe)
+        {
+            if (this.Refusal(name, safe) != null)
+            {
+                return false;
+            }
+
+            // A client can only follow a job with tools this list shows it, whatever groups it asked for.
+            return this.Groups.Count == 0 || this.Groups.Contains(group) || Array.IndexOf(JobHelpers, name) >= 0;
+        }
+
+        /// <summary>Why <c>tools/call</c> refuses the tool on this connection, or null when it does not.</summary>
+        public string Refusal(string name, bool safe)
+        {
+            foreach (var pattern in this.excluded)
+            {
+                if (Matches(pattern, name))
+                {
+                    return $"'{name}' is turned off for this connection by exclude={pattern} in the server URL the client was given.";
+                }
+            }
+
+            if (this.ReadOnly && !safe)
+            {
+                return $"'{name}' can change something, and this connection is read-only (readonly=1 in the server URL the client was given).";
+            }
+
+            return null;
+        }
+
+        /// <summary>Whether <paramref name="name"/> matches a pattern in which <c>*</c> stands for any run of characters.</summary>
+        internal static bool Matches(string pattern, string name)
+        {
+            if (pattern.IndexOf('*') < 0)
+            {
+                return string.Equals(pattern, name, StringComparison.Ordinal);
+            }
+
+            var parts = pattern.Split('*');
+            var position = 0;
+
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var part = parts[i];
+
+                if (i == 0)
+                {
+                    if (!name.StartsWith(part, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+
+                    position = part.Length;
+                    continue;
+                }
+
+                if (i == parts.Length - 1)
+                {
+                    return name.Length - position >= part.Length && name.EndsWith(part, StringComparison.Ordinal);
+                }
+
+                var found = name.IndexOf(part, position, StringComparison.Ordinal);
+                if (found < 0)
+                {
+                    return false;
+                }
+
+                position = found + part.Length;
+            }
+
+            return true;
+        }
+    }
 }

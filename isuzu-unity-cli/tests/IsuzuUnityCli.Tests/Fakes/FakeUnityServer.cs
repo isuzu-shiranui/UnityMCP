@@ -29,6 +29,7 @@ public sealed class FakeUnityServer : IDisposable
     private readonly object _gate = new();
     private readonly Task _loop;
     private ScriptedResponse _fallback = new(200, """{"status":"success","result":{}}""");
+    private readonly Dictionary<string, Func<ScriptedResponse>> _routes = new(StringComparer.Ordinal);
 
     public int Port { get; }
     public string Endpoint => $"http://127.0.0.1:{Port}";
@@ -69,6 +70,23 @@ public sealed class FakeUnityServer : IDisposable
         lock (_gate)
         {
             _fallback = new ScriptedResponse(status, body);
+        }
+
+        return this;
+    }
+
+    /// <summary>The reply for every request to one path, ahead of the queue and the default.</summary>
+    public FakeUnityServer Route(string path, int status, string body)
+    {
+        return Route(path, () => new ScriptedResponse(status, body));
+    }
+
+    /// <summary>A reply for one path that is decided each time it is asked for.</summary>
+    public FakeUnityServer Route(string path, Func<ScriptedResponse> reply)
+    {
+        lock (_gate)
+        {
+            _routes[path] = reply;
         }
 
         return this;
@@ -166,7 +184,9 @@ public sealed class FakeUnityServer : IDisposable
             Requests.Add(new RecordedRequest(request[0], request[1], headers.GetValueOrDefault("Authorization"),
                 Encoding.UTF8.GetString(bodyBytes), headers.GetValueOrDefault("Mcp-Session-Id")));
 
-            response = _scripted.Count > 0 ? _scripted.Dequeue() : _fallback;
+            response = _routes.TryGetValue(request[1], out var routed)
+                ? routed()
+                : _scripted.Count > 0 ? _scripted.Dequeue() : _fallback;
         }
 
         if (response.Drop)

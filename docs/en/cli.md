@@ -14,10 +14,13 @@ isuzu-unity-cli tools <tool> [<tool>...] # the named tools' descriptions and arg
 isuzu-unity-cli tools --search <words>   # find a tool by name, description or argument
 isuzu-unity-cli tools --group <name>     # filter by group (comma-separated for several)
 isuzu-unity-cli mcp-stdio --group <name> # narrow what the MCP client is offered
+isuzu-unity-cli mcp-stdio --exclude <t>  # take the named tools out (* is allowed)
+isuzu-unity-cli mcp-stdio --read-only    # only the tools that change nothing
 isuzu-unity-cli call <tool> [...]        # invoke a tool
 isuzu-unity-cli verify [...]             # recompile, test and summarise in one call
 isuzu-unity-cli jobs [id]                # list jobs, or report one by id
 isuzu-unity-cli jobs <id> --wait         # poll until it ends, then print its last answer
+isuzu-unity-cli wait [--timeout <s>]     # return once the Editor would answer a call
 isuzu-unity-cli setup [--mcp] [...]      # install the skill and register the MCP endpoint
 isuzu-unity-cli doctor [--fix]           # what is installed, where, and what is stale
 isuzu-unity-cli update [--dry-run]       # bring the CLI and every project's package up together
@@ -100,10 +103,14 @@ A reconnect is refused even for the same project when its path is written differ
 | 1 | error (for `verify`: compile errors, failed tests, or inconclusive tests) |
 | 2 | bad arguments. An option the command does not have, an option missing its value, and `call` without a tool name all return it. So does a `verify` `--timeout` that is not a positive number, or a `verify` `--logs` that is not a count |
 | 3 | no Editor found, the choice is ambiguous, the selected project cannot be reconnected to, or the Editor kept rejecting the token |
-| 4 | `verify` or `jobs --wait` exceeded `--timeout`, or `call` exceeded `--wait-timeout` |
+| 4 | `verify`, `jobs --wait` or `wait` exceeded `--timeout`, or `call` exceeded `--wait-timeout`. Nothing is visibly wrong and the work goes on |
+| 5 | When the wait ran out, the Editor was waiting for a dialog to be answered. stderr carries `error [awaiting_dialog]` with the title and buttons. Waiting again never ends; answer it with `editor_dialog_press` |
+| 6 | When the wait ran out, the Editor was compiling, importing, or inside another call. stderr carries `error [editor_busy]`. Waiting again gets there |
 | 130 | interrupted with Ctrl+C |
 
 Errors go to stderr. That makes the CLI usable in scripts.
+
+Up to 4.4.2 a wait that ran out exited 4 whatever the reason. A script that checks for 4 alone should treat 5 and 6 as a timeout too. The difference between 5 and 6 is read from the Editor's `/health`. Dialog detection works on Windows only, so elsewhere an Editor stopped on a dialog exits 6 or 4.
 
 ## verify
 
@@ -142,6 +149,21 @@ Work slower than `syncWaitMs` (3 seconds by default) returns a job id instead of
 `--wait` polls until the job ends and prints only its last answer. Whatever is holding the Editor up while the wait lasts — a compilation, a dialog, a main thread that has not come back — is reported on stderr. Exit codes: 0 the job completed, 1 it failed or was cancelled, 2 an option is wrong, 3 no Editor or an ambiguous one, 4 the wait timed out.
 
 `--timeout <seconds>` (300 by default) gives up waiting. The job itself keeps running in the Editor.
+
+## wait
+
+`wait` returns once the Editor would answer a call. It goes between starting Unity, or changing a script, and the next call.
+
+```bash
+isuzu-unity-cli wait                 # up to 300 seconds by default
+isuzu-unity-cli wait --timeout 600   # a project whose first import is long
+```
+
+It waits out four things: an Editor that is not open yet, a server that is down for a domain reload, a compilation or an import, and a main thread held by a dialog or anything else. When the Editor is ready it prints `{"ready":true,"project":...,"unity":...,"waitedSec":...}` and exits 0. `--raw` prints the `/health` report instead.
+
+A dialog is named on stderr, with its title and buttons, as soon as it is seen, so it can be answered before the time is up. Once it is answered the wait carries on and ends with 0.
+
+Exit codes: 0 ready, 2 an option is wrong, 3 no Editor appeared, 4 not ready in time, 5 a dialog is waiting for an answer, 6 compiling, importing or inside another call. Several running Editors with nothing to choose between them stops with 3 at once, because waiting does not resolve it.
 
 ## tools
 

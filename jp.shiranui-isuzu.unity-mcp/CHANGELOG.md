@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `isuzu-unity-cli wait` returns once the Editor would answer a call: it is open, its server is back from a domain reload, it is not compiling or importing, and nothing holds its main thread. The step between starting Unity or changing a script and the next call was a guessed sleep or a loop over a call that fails until it does not, and neither notices a dialog. An Editor that is not open yet is waited for; several to choose from stops at once.
+- MCP tools `job_wait` and `job_cancel`. `job_wait` answers when the job ends, or after `timeout_seconds` (25 by default, 50 at most) with what holds the Editor, so a client without a shell no longer polls `job_status`. `job_cancel` stops a job that has not started and says so when it already has.
+- The MCP URL takes `exclude=<tool>[,<tool>]`, where `*` stands for any run of characters, and `readonly=1`, which leaves the tools published with `readOnlyHint`. Both take the tools out of `tools/list` and refuse them on `tools/call` with `tool_disabled`. `mcp-stdio` passes them as `--exclude` and `--read-only`. They keep a tool out of a model's hands and are not a security boundary: the same token still calls every tool over `/tools/<name>`.
+- `/health` reports `mainThread.blockedBy`: `dialog`, `call`, `progress`, `stalled` or null.
+
+### Changed
+- A wait that runs out says why in its exit code. `call`, `jobs --wait`, `verify` and `wait` exit 5 with `error [awaiting_dialog]` when a dialog is waiting for an answer and 6 with `error [editor_busy]` when the Editor is compiling, importing or inside another call; 4 is left for a wait with nothing visibly wrong. All three used to be 4, so a caller branching on the code could not tell slow work from an Editor that would not move until someone pressed a button. A script that checks for 4 alone should take 5 and 6 as a timeout too. `verify --raw` carries the same as `blockedBy`. The dialog is read from `/health`, so the codes also work against an older package.
+- A call that becomes a job over MCP, and the MCP instructions, name `job_wait` as the way to hear when it ends.
+- A group filter on the MCP URL keeps `job_wait` and `job_cancel` in the list beside `job_status`.
+
 ## [4.4.2] - 2026-09-17
 
 ### Changed

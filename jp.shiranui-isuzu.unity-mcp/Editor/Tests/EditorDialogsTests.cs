@@ -162,6 +162,31 @@ namespace UnityMCP.Editor.Tests
         }
 
         [Test]
+        public void BlockedByNamesTheKindInOneWord()
+        {
+            var busy = new EditorDialogs.DialogInfo
+            {
+                Title = "Hold on (busy for 19:30)...",
+                Message = "Waiting for Unity's code to finish executing. Application.Message",
+                Buttons = new[] { "Cancel", "Skip Transcoding" },
+            };
+            var progress = new EditorDialogs.DialogInfo
+            {
+                Title = "Running managed callbacks",
+                Message = string.Empty,
+                Buttons = new[] { "Cancel", "Skip Transcoding" },
+            };
+
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 0), Is.EqualTo("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 30_000), Is.EqualTo("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(busy, 0), Is.EqualTo("call"));
+            Assert.That(MainThreadWatch.BlockedBy(progress, 0), Is.EqualTo("progress"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 7400), Is.EqualTo("stalled"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 5000), Is.Null);
+            Assert.That(MainThreadWatch.BlockedBy(null, 0), Is.Null);
+        }
+
+        [Test]
         public void DialogWinsOverAStall()
         {
             var notice = MainThreadWatch.RunningNotice(SaveDialog(), 30_000);

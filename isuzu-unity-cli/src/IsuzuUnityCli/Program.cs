@@ -81,6 +81,9 @@ public static class Program
                 case "jobs":
                     code = await JobsCommand.Run(parsed, context);
                     break;
+                case "wait":
+                    code = await WaitCommand.Run(parsed, context);
+                    break;
                 case "mcp-stdio":
                     code = await McpStdioCommand.Run(parsed, context);
                     break;
@@ -152,7 +155,8 @@ public static class Program
             },
             ["health"] = new[] { "project", "raw" },
             ["jobs"] = new[] { "project", "raw", "wait", "timeout" },
-            ["mcp-stdio"] = new[] { "project", "group" },
+            ["wait"] = new[] { "project", "raw", "timeout" },
+            ["mcp-stdio"] = new[] { "project", "group", "exclude", "read-only" },
             ["setup"] = new[] { "agent", "client", "mcp", "scope", "no-skill", "project" },
             ["doctor"] = new[] { "fix" },
             ["uninstall"] = new[] { "yes", "no-skill" },
@@ -173,7 +177,8 @@ public static class Program
                 "verify" => new[] { "project", "test-mode", "assembly", "filter", "category", "timeout", "logs" },
                 "health" => new[] { "project" },
                 "jobs" => new[] { "project", "timeout" },
-                "mcp-stdio" => new[] { "project", "group" },
+                "wait" => new[] { "project", "timeout" },
+                "mcp-stdio" => new[] { "project", "group", "exclude" },
                 "setup" => new[] { "agent", "client", "scope", "project" },
                 "update" => new[] { "project", "release" },
                 "upgrade" => new[] { "release" },

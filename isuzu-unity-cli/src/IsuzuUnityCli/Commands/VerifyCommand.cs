@@ -72,9 +72,19 @@ public static class VerifyCommand
             run.RefusedBy = e;
         }
 
+        // Asked before the summary is printed, so --raw carries the reason as well as the exit code.
+        var hold = run.TimedOut ? await EditorHold.Read(context, run.Instance) : null;
+
         if (parsed.HasFlag("raw"))
         {
-            JsonOutput.Print(context.Out, run.Summary(startedAt, elapsed.Elapsed), context.Indented);
+            var summary = run.Summary(startedAt, elapsed.Elapsed);
+
+            if (hold is not null)
+            {
+                summary["blockedBy"] = hold.Kind;
+            }
+
+            JsonOutput.Print(context.Out, summary, context.Indented);
         }
         else
         {
@@ -90,7 +100,7 @@ public static class VerifyCommand
                 context.Err.WriteLine(refusal);
             }
 
-            return 4;
+            return EditorHold.Report(context, hold);
         }
 
         if (run.RefusedBy is { } refused)
@@ -200,6 +210,9 @@ public static class VerifyCommand
         }
 
         public bool TimedOut { get; set; }
+
+        /// <summary>The Editor the run is talking to now, which a reload may have moved.</summary>
+        public InstanceDescriptor Instance => _instance;
 
         /// <summary>The failure a step stopped at. The steps after it never ran, so the run is not ok.</summary>
         public UnityError? StoppedBy { get; set; }

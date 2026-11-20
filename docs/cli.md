@@ -17,6 +17,7 @@ isuzu-unity-cli call <tool> [...]        # ツールの実行
 isuzu-unity-cli verify [...]             # 再コンパイル・テスト・結果の要約を 1 回で
 isuzu-unity-cli jobs [id]                # ジョブの一覧、または指定 ID の状態
 isuzu-unity-cli jobs <id> --wait         # 終わるまで待って、最後の結果だけを表示
+isuzu-unity-cli wait [--timeout <秒>]    # Editor が呼び出しに応じられるようになるまで待つ
 isuzu-unity-cli setup [--mcp] [...]      # スキルの導入と MCP エンドポイントの登録
 isuzu-unity-cli doctor [--fix]           # 何がどこに入っているかの診断と修復
 isuzu-unity-cli update [--dry-run]       # CLI とパッケージを揃えて更新
@@ -24,6 +25,8 @@ isuzu-unity-cli upgrade [--release vX]   # CLI の更新
 isuzu-unity-cli uninstall [--yes]        # 消す対象の一覧表示と削除
 isuzu-unity-cli mcp-stdio --project <n>  # Claude Desktop 向け stdio ブリッジ
 isuzu-unity-cli mcp-stdio --group <g>    # クライアントに渡すツールをグループで絞る
+isuzu-unity-cli mcp-stdio --exclude <t>  # 名前を挙げたツールを外す（* が使える）
+isuzu-unity-cli mcp-stdio --read-only    # 何も変更しないツールだけにする
 ```
 
 ## call
@@ -100,10 +103,14 @@ Unity プロジェクトのフォルダーの中から実行したのに、そ�
 | 1 | エラー（`verify` ではコンパイルエラー、テスト失敗、または判定不能のテスト） |
 | 2 | 引数の誤り。そのコマンドが持たないオプション、値の無いオプション、`call` にツール名が無い場合に返ります。`verify` の `--timeout` に正の数でない値、`--logs` に 0 以上の整数でない値を渡した場合も同じです |
 | 3 | Editor が見つからない、候補が複数あって決められない、選んだプロジェクトに再接続できない、または Editor がトークンを拒否し続けた |
-| 4 | `verify` または `jobs --wait` の `--timeout` 超過、`call` の `--wait-timeout` 超過 |
+| 4 | `verify`、`jobs --wait`、`wait` の `--timeout` 超過、`call` の `--wait-timeout` 超過。目に見える原因はなく、処理は続いています |
+| 5 | 待ちが尽きた時点で、Editor がダイアログの答えを待っている。stderr に `error [awaiting_dialog]` と題名・ボタンが出ます。もう一度待っても終わりません。`editor_dialog_press` で答えてください |
+| 6 | 待ちが尽きた時点で、Editor がコンパイル中、インポート中、または別の呼び出しの中にいる。stderr に `error [editor_busy]` が出ます。もう一度待てば進みます |
 | 130 | Ctrl+C による中断 |
 
 エラーは stderr に出力されます。そのため、そのままスクリプトに組み込めます。
+
+4.4.2 までは、待ちが尽きると理由にかかわらず 4 を返していました。4 だけを見ているスクリプトは、5 と 6 も待ちの超過として扱ってください。5 と 6 の区別は Editor の `/health` から読みます。ダイアログの検出は Windows 限定なので、他の OS ではダイアログで止まっていても 6 か 4 になります。
 
 ## verify
 
@@ -142,6 +149,21 @@ isuzu-unity-cli verify --raw                 # 要約を JSON で
 `--wait` を付けると、終わるまで一定間隔で問い合わせて、最後の答えだけを表示します。待っている間に Editor を止めているもの（コンパイル中、ダイアログが出ている、メインスレッドが戻ってこない）は標準エラーへ出します。終了コードは、ジョブが完了したとき 0、失敗または取り消しのとき 1、オプションの誤りで 2、Editor が見つからないか複数あって決められないとき 3、待ちを打ち切ったとき 4 です。
 
 `--timeout <秒>`（既定 300）で待ちを打ち切ります。打ち切ってもジョブ自体は Editor の中で動き続けます。
+
+## wait
+
+`wait` は、Editor が呼び出しに応じられる状態になるまで待ちます。Unity を起動した直後や、スクリプトを書き換えた直後に、次の呼び出しの前に置きます。
+
+```bash
+isuzu-unity-cli wait                 # 既定は 300 秒まで
+isuzu-unity-cli wait --timeout 600   # 初回のインポートが長いプロジェクト
+```
+
+待つ対象は 4 つです。Editor がまだ開いていない、ドメインリロード中でサーバーが止まっている、コンパイル中かインポート中、メインスレッドがダイアログなどで止まっている、のどれかである間は戻りません。準備ができると `{"ready":true,"project":...,"unity":...,"waitedSec":...}` を表示して 0 を返します。`--raw` は代わりに `/health` の内容を表示します。
+
+ダイアログは、見つけた時点で題名とボタンを stderr に出します。時間切れを待たずに答えられるようにするためです。答えれば、そのまま待ちが続いて 0 で終わります。
+
+終了コードは、準備ができたとき 0、オプションの誤りで 2、Editor が現れなかったとき 3、時間内に準備ができなかったとき 4、ダイアログが答えを待っているとき 5、コンパイル中・インポート中・別の呼び出しの中のとき 6 です。Editor が複数起動していて選べないときは、待たずに 3 で止まります。待っても解決しないためです。
 
 ## tools
 

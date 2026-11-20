@@ -141,5 +141,7 @@ Codex は Streamable HTTP にも直接つなげます。`isuzu-unity-cli setup -
 - GET と DELETE は 405 を返します。`Origin` が別ドメインなら 403 を返します。
 - `tools/list_changed` は送られません。パッケージの追加・削除や定義ツールの変更で、ツールが増減することがあります。その場合はクライアントを再接続してください。
 - MCP の URL には `?group=diagnostics,authoring` のようにグループを付けられます。付けると `tools/list` がそのグループだけを返します。呼び出し自体は絞り込みの影響を受けません。
+- `?exclude=execute_code,asset_delete` は、名前を挙げたツールを一覧から外し、呼び出しも断ります。`*` は任意の文字列に一致するので、`exclude=execute_*,*_delete` のように書けます。`?readonly=1` は、何も変更しないツール（`readOnlyHint` が付くもの）だけを残します。グループと違い、この 2 つは `tools/call` にも効きます。別のセッションで覚えた名前をモデルが呼んでも通りません。`&` でつなげて併用できます。stdio ブリッジでは `--exclude` と `--read-only` です。
+- `exclude` と `readonly` はセキュリティの境界ではありません。同じトークンで `/tools/<name>` を直接呼べば、どのツールも動きます。モデルの手元からツールを外すためのもので、プログラムを止めるものではありません。パッケージが 4.4.2 以前だと、この 2 つは無視されて全ツールが出ます。
 - Preferences の「Tool groups」で選ぶと、生成される設定に URL ごと入ります。選んだ本数がその場に出ます。stdio ブリッジなら `isuzu-unity-cli mcp-stdio --group diagnostics` です。
 - **クライアントはツールの説明文を毎回の要求で払います。** 全ツールで約 43,000 トークン、`diagnostics` だけなら約 11,000 トークンです。

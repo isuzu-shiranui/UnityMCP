@@ -212,6 +212,26 @@ public sealed class McpStdioBridgeTests
     }
 
     [Fact]
+    public async Task ExcludeAndReadOnlyTravelInTheUrlBesideTheGroups()
+    {
+        using var server = new FakeUnityServer();
+        server.Enqueue(new ScriptedResponse(200, """{"jsonrpc":"2.0","id":2,"result":{}}"""));
+
+        var input = new GatedReader();
+        var output = new RecordingWriter();
+        using var bridge = new McpStdioBridge(
+            input, output, () => server.Descriptor(), groups: "code", exclude: "execute_*,asset_delete", readOnly: true);
+
+        var run = bridge.RunAsync();
+        input.Send(ToolsList);
+        await RecordingWriter.WaitFor(() => output.Lines.Count == 1, "the reply");
+        input.CloseInput();
+        await run;
+
+        Assert.EndsWith("?group=code&exclude=execute_%2A%2Casset_delete&readonly=1", server.Requests[0].Path);
+    }
+
+    [Fact]
     public async Task WithoutGroupsTheUrlIsLeftAlone()
     {
         using var server = new FakeUnityServer();
@@ -227,7 +247,7 @@ public sealed class McpStdioBridgeTests
         input.CloseInput();
         await run;
 
-        Assert.DoesNotContain("group=", server.Requests[0].Path);
+        Assert.DoesNotContain("?", server.Requests[0].Path);
     }
 
     private static async Task<IReadOnlyList<string>> Drive(Func<InstanceDescriptor> resolve, Action<GatedReader> script)
