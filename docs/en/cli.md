@@ -180,9 +180,10 @@ Exit codes: 0 ready, 2 an option is wrong, 3 no Editor appeared, 4 not ready in 
 ```bash
 isuzu-unity-cli setup                                            # install the agent skill for Claude Code and Codex
 isuzu-unity-cli setup --mcp --agent claude-code --scope project  # also register the MCP endpoint
+isuzu-unity-cli setup --agent codex --group code                 # register the MCP endpoint with the code group only
 ```
 
-`--mcp` needs a running Editor. The URL and the token come from that Editor's descriptor. The flags are described in [Connecting MCP clients](mcp-clients.md). A leftover v3 skill folder is removed.
+`--mcp` needs a running Editor. The URL and the token come from that Editor's descriptor. `--group` adds `?group=` to the registered URL, so the client is offered only that group's tools (a client registered through the stdio bridge gets a `--group` argument instead). `--group` on its own registers the MCP endpoint too. `doctor --fix` keeps the groups when it rewrites an entry. The flags are described in [Connecting MCP clients](mcp-clients.md). A leftover v3 skill folder is removed.
 
 `--project` is matched only by exact name or by path. When nothing matches, the reason is printed.
 

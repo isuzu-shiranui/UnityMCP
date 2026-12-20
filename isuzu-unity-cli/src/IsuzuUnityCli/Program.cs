@@ -157,7 +157,7 @@ public static class Program
             ["jobs"] = new[] { "project", "raw", "wait", "timeout" },
             ["wait"] = new[] { "project", "raw", "timeout" },
             ["mcp-stdio"] = new[] { "project", "group", "exclude", "read-only" },
-            ["setup"] = new[] { "agent", "client", "mcp", "scope", "no-skill", "project" },
+            ["setup"] = new[] { "agent", "client", "mcp", "scope", "group", "no-skill", "project" },
             ["doctor"] = new[] { "fix" },
             ["uninstall"] = new[] { "yes", "no-skill" },
             ["update"] = new[] { "project", "release", "dry-run" },

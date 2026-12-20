@@ -37,6 +37,7 @@ namespace UnityMCP.Editor.Core
 
         /// <summary>Number of sequences still advancing. Readable from any thread.</summary>
         public static int ActiveCount => Volatile.Read(ref activeCount);
+        public static event Action Started;
 
         /// <summary>
         /// Starts <paramref name="steps"/> and returns the item that will carry its result.
@@ -68,6 +69,7 @@ namespace UnityMCP.Editor.Core
                 }
             }
 
+            Started?.Invoke();
             return item;
         }
 
@@ -144,6 +146,13 @@ namespace UnityMCP.Editor.Core
 
         private static void Advance(Sequence sequence)
         {
+            lock (Gate)
+            {
+                if (!Active.Contains(sequence))
+                {
+                    return;
+                }
+            }
             bool moved;
 
             try

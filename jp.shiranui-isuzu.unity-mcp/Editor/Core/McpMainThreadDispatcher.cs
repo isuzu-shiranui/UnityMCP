@@ -248,6 +248,39 @@ namespace UnityMCP.Editor.Core
             /// <summary>True when the item was cancelled before it ever ran.</summary>
             public bool WasAbandoned => Volatile.Read(ref this.state) == StateAbandoned;
 
+            public string JobId { get; private set; }
+            public Func<bool> RequestCancellation { get; set; }
+
+            internal void SetJobId(string id)
+            {
+                this.JobId = id;
+                if (this.IsCompleted && this.Result is DeferredToolResult deferred)
+                {
+                    deferred.Item.SetJobId(id);
+                }
+            }
+
+            public string Cancel()
+            {
+                if (this.IsCompleted)
+                {
+                    return this.Result is DeferredToolResult deferred ? deferred.Item.Cancel() : "already_finished";
+                }
+
+                if (this.TryAbandon())
+                {
+                    return "cancelled_before_start";
+                }
+
+                var request = this.RequestCancellation;
+                if (request != null && request())
+                {
+                    return "cancel_requested";
+                }
+
+                return this.IsCompleted ? this.Cancel() : "already_started";
+            }
+
             /// <summary>
             /// Cancels the item if it has not started.
             /// </summary>
@@ -316,6 +349,10 @@ namespace UnityMCP.Editor.Core
                 finally
                 {
                     this.completed.Set();
+                    if (this.JobId != null && this.Result is DeferredToolResult deferred)
+                    {
+                        deferred.Item.SetJobId(this.JobId);
+                    }
                 }
             }
 

@@ -43,6 +43,7 @@ namespace UnityMCP.Editor.Core
         {
             var id = $"{Sanitize(label)}-{this.generation}-{Interlocked.Increment(ref this.counter)}";
             var entry = new JobEntry(id, label, item);
+            item.SetJobId(id);
 
             lock (this.gate)
             {
@@ -191,6 +192,7 @@ namespace UnityMCP.Editor.Core
                     }
 
                     this.item = current;
+                    current.SetJobId(this.Id);
                     return current;
                 }
             }

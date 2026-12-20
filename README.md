@@ -67,12 +67,17 @@ curl -fsSL https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/instal
 
 .NET 10 SDK があれば `dotnet tool install -g IsuzuUnityCli` でも入ります。
 
-続けて、エージェント用のスキルと MCP クライアントを登録します。
+続けて、エージェントに CLI の使い方を教えるスキルを入れます。
 
 ```bash
 isuzu-unity-cli setup                              # Claude Code / Codex 向けのスキル
-isuzu-unity-cli setup --mcp --agent claude-code    # MCP クライアントへの登録
+isuzu-unity-cli setup --mcp --agent cursor         # スキルに対応していないクライアントは MCP で登録
 ```
+
+Claude Code と Codex は、スキルを読んで CLI で Editor を操作するので、MCP の登録は要りません。登録すると、ツールの定義がリクエストに含まれ、入力トークンが増えます。
+
+- Codex は、提示されたツールの定義をセッションの最初にすべて読み込み、それを以降のリクエストに毎回含めます。6 つの課題を 3 回ずつ解かせた計測では、MCP の登録を外しても全課題を CLI だけで解けて、キャッシュの割引を含めた入力トークンは 47% 減りました。MCP を登録するときは、`setup --mcp --agent codex --group code` で `code` グループ（6 ツール）に絞ってください。それでも登録しない場合より 40% ほど多くかかります。
+- Claude Code は定義を必要な分だけ読み込むので、登録の有無による差は 10% ほどです。
 
 `--agent` は `claude-code` / `claude-desktop` / `codex` / `cursor` / `gemini` / `vscode` から選べます。Claude Code はサーバーを Unity プロジェクトのパスの下に登録するので、Claude Code を Unity プロジェクトのフォルダーで起動してください。Editor の Preferences > Unity MCP ページからも登録できます。
 

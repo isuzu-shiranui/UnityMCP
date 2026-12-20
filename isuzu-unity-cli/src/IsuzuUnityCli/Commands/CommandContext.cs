@@ -11,7 +11,13 @@ public sealed class CommandContext
 {
     public TextWriter Out { get; init; } = Console.Out;
     public TextWriter Err { get; init; } = Console.Error;
-    public TextReader In { get; init; } = Console.In;
+    /// <summary>
+    /// Piped input is read as UTF-8. Console.In decodes it with the console code page, which on a
+    /// Japanese Windows turns a UTF-8 snippet from a bash heredoc into mojibake.
+    /// </summary>
+    public TextReader In { get; init; } = Console.IsInputRedirected
+        ? new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false))
+        : Console.In;
     public string WorkingDirectory { get; init; } = Directory.GetCurrentDirectory();
     public Func<IReadOnlyList<InstanceDescriptor>> ReadDescriptors { get; init; } = () => DescriptorStore.ReadAll();
 

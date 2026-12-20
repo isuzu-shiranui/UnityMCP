@@ -31,7 +31,8 @@ takes long waits for its result.
 ## Template
 
 ```powershell
-function u { isuzu-unity-cli @args; if ($LASTEXITCODE) { throw "isuzu-unity-cli $args failed ($LASTEXITCODE)" } }
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+function u { $input | isuzu-unity-cli @args; if ($LASTEXITCODE) { throw "isuzu-unity-cli $args failed ($LASTEXITCODE)" } }
 try {
   u call play_mode_play
   u call ui_click --text Start
@@ -39,7 +40,8 @@ try {
 ```
 
 A failed call throws, so the calls after it do not run on a broken state, and `finally` leaves play
-mode. Without play mode, the `try`/`finally` is not needed.
+mode. Without play mode, the `try`/`finally` is not needed. `$OutputEncoding` keeps non-ASCII text
+intact when a snippet is piped in; Windows PowerShell 5.1 sends `?` in its place otherwise.
 
 ## Tasks
 
@@ -62,17 +64,32 @@ mode. Without play mode, the `try`/`finally` is not needed.
 | A value while playing, or its value after each call that changes it | `u call play_mode_play --paused`, then `u call play_mode_step --seconds 3 --changes --paths '@scene:/<object>/<Component>/<field>'`: `changes` lists `[frame, time, value]` each time the value changed, which is its value right after the code that changed it. No breakpoints or source reading needed |
 | Press a uGUI button | `u call ui_click --text <label>` (or `--object_path`): `textChanges` shows the text it changed |
 | Save the scene | `u call scene_save` |
+| Change something, let the Editor render, then read the result | one `execute_code` with `await McpSnippet.Frames(8);` between the change and the read |
+| Work that finishes over several Editor updates | one `execute_code`: start it, `await McpSnippet.Until(() => <done>, <seconds>);`, return the result |
 
 ## execute_code
+
+Pipe a snippet you run once with `--file -`. Save one you will run again with other values to a
+file, pass the values with `--args.<name> <value>` (read as `args["name"]`), and run it again with
+`--file <path>`: the command stays short and the snippet compiles once.
 
 ```powershell
 @'
 return McpSnippet.All<Light>(true)
     .Where(l => l.enabled && l.gameObject.activeInHierarchy)
     .Select(l => McpSnippet.PathOf(l.gameObject));
-'@ | Set-Content -Encoding UTF8 $env:TEMP\snippet.cs
-u call execute_code --file $env:TEMP\snippet.cs
+'@ | u call execute_code --file -
 ```
+
+```bash
+isuzu-unity-cli call execute_code --file - <<'EOF'
+return McpSnippet.All<Light>(true).Select(l => McpSnippet.PathOf(l.gameObject));
+EOF
+```
+
+One snippet does what a shell loop of calls would: find, change and check in one call, and return
+only what is wrong, such as `new { total = items.Length, failed = bad.Length, examples = bad.Take(5) }`.
+A `total` of 0 tells you the search found nothing.
 
 Why a camera does not draw an object (replace the two paths):
 
@@ -84,8 +101,7 @@ return new { cameraObjectActive = cam.gameObject.activeInHierarchy, cameraEnable
     objectActive = r.gameObject.activeInHierarchy, rendererEnabled = r.enabled, material = r.sharedMaterial ? r.sharedMaterial.name : null,
     cam.nearClipPlane, cam.farClipPlane, depth = cam.transform.InverseTransformPoint(r.bounds.center).z, halfDepth = r.bounds.extents.z,
     inFrustum = GeometryUtility.TestPlanesAABB(GeometryUtility.CalculateFrustumPlanes(cam), r.bounds) };
-'@ | Set-Content -Encoding UTF8 $env:TEMP\visible.cs
-u call execute_code --file $env:TEMP\visible.cs
+'@ | u call execute_code --file -
 ```
 
 - Statements with `return <value>`. `System`, `System.Linq`, `UnityEngine`, `UnityEditor` and both
@@ -94,6 +110,10 @@ u call execute_code --file $env:TEMP\visible.cs
 - Record scene edits with `Undo.RegisterCreatedObjectUndo` or `Undo.RecordObject`, then save with
   `u call scene_save` rather than inside the snippet.
 - A compile error names the line and column in your snippet.
+- `await` works at the top level. `McpSnippet.Frames(n)` lets the Editor update n times and
+  `McpSnippet.Until(condition, seconds)` waits for a condition, so no sleep loop between calls is needed.
+- Private and internal members need reflection. When a snippet names one, the compile error gives
+  the reflection call that reaches it.
 
 ## Waiting for Unity
 

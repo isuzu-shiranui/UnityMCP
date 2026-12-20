@@ -62,6 +62,7 @@
 
   <ItemGroup>
     <PackageReference Include="Tomlyn" Version="2.10.1" />
+    <Compile Include="../../../jp.shiranui-isuzu.unity-mcp/Editor/Core/ToolCallReplayPolicy.cs" Link="Http/ToolCallReplayPolicy.cs" />
   </ItemGroup>
 
 </Project>

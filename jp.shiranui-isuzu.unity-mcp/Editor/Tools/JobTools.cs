@@ -83,18 +83,14 @@ namespace UnityMCP.Editor.Tools
 
         [McpTool(
             "job_cancel",
-            "Cancel a job that has not started. Work already running on the Editor main thread cannot be " +
-            "interrupted: the answer then has cancelled false and outcome already_started, and its side " +
-            "effects must be assumed to happen.")]
+            "Cancel queued work or request cancellation of an async snippet's frame wait. Outcome is " +
+            "cancelled_before_start, cancel_requested, already_started (synchronous work), or already_finished. " +
+            "cancel_requested ends helper waits with OperationCanceledException; the snippet can catch it and continue. " +
+            "Only cancelled_before_start guarantees no side effects.", MainThread = false)]
         public static JObject Cancel([McpArg("job_id", "The job id from the earlier response.")] string jobId)
         {
             var server = Find(jobId, out var entry);
-            var cancelled = entry.Item.TryAbandon();
-            var payload = server.JobDetail(entry);
-
-            payload["cancelled"] = cancelled;
-            payload["outcome"] = cancelled ? "cancelled_before_start" : "already_started";
-            return payload;
+            return server.CancelJob(entry);
         }
 
         private static McpHttpServer Find(string jobId, out McpJobRegistry.JobEntry entry)

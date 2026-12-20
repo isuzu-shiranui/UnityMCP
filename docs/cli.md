@@ -180,9 +180,10 @@ isuzu-unity-cli wait --timeout 600   # 初回のインポートが長いプロ�
 ```bash
 isuzu-unity-cli setup                                            # Claude Code / Codex 向けスキルを導入
 isuzu-unity-cli setup --mcp --agent claude-code --scope project  # MCP エンドポイントも登録
+isuzu-unity-cli setup --agent codex --group code                 # code グループだけで MCP を登録
 ```
 
-`--mcp` は Editor が起動している必要があります。URL とトークンは Editor の descriptor から読みます。フラグの詳細は [MCP クライアントの接続](mcp-clients.md) を参照してください。v3 のスキルフォルダーが残っていれば削除します。
+`--mcp` は Editor が起動している必要があります。URL とトークンは Editor の descriptor から読みます。`--group` を付けると、登録する URL に `?group=` が付き、クライアントにはそのグループのツールだけが渡ります（stdio ブリッジで登録するクライアントには `--group` 引数が付きます）。`--group` だけでも MCP を登録します。`doctor --fix` は登録を書き直すときもグループを残します。フラグの詳細は [MCP クライアントの接続](mcp-clients.md) を参照してください。v3 のスキルフォルダーが残っていれば削除します。
 
 `--project` は完全一致とパスだけで探し、部分一致は使いません。見つからないときは、その理由を表示します。
 

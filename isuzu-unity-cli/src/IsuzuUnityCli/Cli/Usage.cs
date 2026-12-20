@@ -37,7 +37,8 @@ public static class Usage
           --<name>.<field> <value>       One field of an object argument: --values.speed 45
           --args-file <path>             Arguments as a JSON object in a file; options win
           --file <path>                  For execute_code: read the snippet from a file and
-                                         send it base64-encoded, so nothing can mangle it
+                                         send it base64-encoded, so nothing can mangle it.
+                                         --file - reads it from standard input
           --no-wait                      Return the first answer. By default a call waits for
                                          play mode to finish changing and for a job to end
           --wait-timeout <seconds>       How long that wait lasts (60 for play mode, 120 for a
@@ -139,6 +140,9 @@ public static class Usage
           --scope user|project           Where the Claude Code entry goes. "project" writes
                                          .mcp.json in the Unity project and reads the token from
                                          $UNITY_MCP_TOKEN, so no token is committed.
+          --group <g>[,<g>]              Register the MCP server narrowed to these tool groups;
+                                         implies --mcp. Codex writes out every tool definition
+                                         it is offered, so narrow it to code there
           --no-skill                     Do not install the skill
 
         DOCTOR OPTIONS

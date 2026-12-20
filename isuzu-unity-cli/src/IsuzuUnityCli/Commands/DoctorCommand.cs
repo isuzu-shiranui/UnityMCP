@@ -28,6 +28,9 @@ public sealed class EntryReport
 
     /// <summary>True for a config committed with the project, which never carries the token itself.</summary>
     public bool UsesPlaceholderToken { get; init; }
+
+    /// <summary>The tool groups the entry is narrowed to, which a repair keeps.</summary>
+    public string? Groups { get; init; }
 }
 
 public static class DoctorCommand
@@ -784,6 +787,7 @@ public static class DoctorCommand
             ConfigPath = agent.ConfigPath!,
             Status = Verdict(agent, entry.Url, entry.Authorization, descriptor, byToken, running, placeholder: false, out var repair),
             Repair = repair ? descriptor : null,
+            Groups = McpServerEntry.GroupsOf(entry.Url),
         });
     }
 
@@ -863,6 +867,7 @@ public static class DoctorCommand
             Status = Verdict(agent, url, authorization, descriptor, identified, running, placeholder, out var repair),
             Repair = repair ? descriptor : null,
             UsesPlaceholderToken = placeholder,
+            Groups = McpServerEntry.GroupsOf(url),
         };
     }
 
@@ -880,7 +885,7 @@ public static class DoctorCommand
             : running.FirstOrDefault(d => McpServerEntry.BearerFor(d) == authorization);
 
         byToken = tokenMatch is not null;
-        return tokenMatch ?? (url is null ? null : running.FirstOrDefault(d => d.McpUrlOrDefault == url));
+        return tokenMatch ?? (url is null ? null : running.FirstOrDefault(d => d.McpUrlOrDefault == McpServerEntry.Address(url)));
     }
 
     private static InstanceDescriptor? StdioTargetOf(JsonNode entry, IReadOnlyList<InstanceDescriptor> running)
@@ -925,7 +930,7 @@ public static class DoctorCommand
                 : "registered; its project is not running so it cannot be verified";
         }
 
-        if (url != descriptor.McpUrlOrDefault)
+        if (McpServerEntry.Address(url) != descriptor.McpUrlOrDefault)
         {
             repair = true;
             return $"stale: points at {url ?? "nothing"}, the Editor is at {descriptor.McpUrlOrDefault}";
@@ -956,7 +961,7 @@ public static class DoctorCommand
         if (report.Agent.Format == ConfigFormat.Toml)
         {
             var existing = File.Exists(report.ConfigPath) ? File.ReadAllText(report.ConfigPath, Encoding.UTF8) : "";
-            var updated = TomlConfigEditor.Upsert(existing, McpServerEntry.TomlTableName(), McpServerEntry.TomlBody(descriptor));
+            var updated = TomlConfigEditor.Upsert(existing, McpServerEntry.TomlTableName(), McpServerEntry.TomlBody(descriptor, report.Groups));
             JsonConfigEditor.WriteText(report.ConfigPath, updated);
             return;
         }
@@ -965,8 +970,8 @@ public static class DoctorCommand
 
         // A committed config keeps its placeholder; only the URL was ever wrong.
         var entry = report.UsesPlaceholderToken && report.Agent.Name != "vscode"
-            ? McpServerEntry.Http(descriptor.McpUrlOrDefault, McpServerEntry.EnvironmentTokenReference, includeType: true)
-            : McpServerEntry.For(report.Agent, descriptor, context.ExecutablePath);
+            ? McpServerEntry.Http(McpServerEntry.WithGroups(descriptor.McpUrlOrDefault, report.Groups), McpServerEntry.EnvironmentTokenReference, includeType: true)
+            : McpServerEntry.For(report.Agent, descriptor, context.ExecutablePath, report.Groups);
 
         JsonConfigEditor.Upsert(root, report.JsonPath!, entry);
 

@@ -298,6 +298,11 @@ namespace UnityMCP.Editor.Tools
 
             if (changing)
             {
+                if (CodeExecutor.HasTopLevelAwait(changeCode) || CodeExecutor.HasTopLevelAwait(restoreCode))
+                {
+                    throw new McpToolException("invalid_params",
+                        "change_code and restore_code must complete synchronously. Use execute_code for awaited snippets.");
+                }
                 var compileError = CodeExecutor.Precompile(changeCode) ?? CodeExecutor.Precompile(restoreCode);
 
                 if (compileError != null)

@@ -69,12 +69,17 @@ curl -fsSL https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/instal
 
 With the .NET 10 SDK installed, `dotnet tool install -g IsuzuUnityCli` works too.
 
-Then install the agent skill and register an MCP client:
+Then install the skill that teaches the agent the CLI:
 
 ```bash
 isuzu-unity-cli setup                              # the skill for Claude Code and Codex
-isuzu-unity-cli setup --mcp --agent claude-code    # register an MCP client
+isuzu-unity-cli setup --mcp --agent cursor         # clients without skill support register over MCP
 ```
+
+Claude Code and Codex read the skill and drive the Editor through the CLI, so you don't need to register the MCP server for them. Registering it adds tool definitions to their requests and raises input token usage.
+
+- Codex loads every tool definition it is offered at the start of a session and includes them in every later request. Across six tasks run three times each, the CLI alone completed every task without the MCP server, and input token cost, with cached tokens discounted, fell by 47%. If you do register it, limit it to the `code` group (six tools) with `setup --mcp --agent codex --group code`; even then, it costs about 40% more than the CLI alone.
+- Claude Code loads only the tool definitions it needs, so registering the MCP server makes about a 10% difference.
 
 `--agent` accepts `claude-code`, `claude-desktop`, `codex`, `cursor`, `gemini` or `vscode`. Claude Code files the server under the Unity project's path, so start Claude Code in the Unity project folder. Preferences > Unity MCP in the Editor can register a client as well.
 

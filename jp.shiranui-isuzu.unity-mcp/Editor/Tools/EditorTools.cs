@@ -144,7 +144,10 @@ namespace UnityMCP.Editor.Tools
             "System.Linq, System.Threading.Tasks, UnityEngine and UnityEditor are already " +
             "imported, so write only other types in full. Full Editor API access, " +
             "including destructive operations, so read before you write. " +
-            "Identical snippets are compiled once and reused.",
+            "Identical snippets are compiled once and reused; pass changing values through args " +
+            "(read as args[\"name\"]) so the snippet stays the same. Top-level await works: " +
+            "`await McpSnippet.Frames(n)` lets the Editor update n times (it does not wait for " +
+            "rendering to settle) and `await McpSnippet.Until(() => condition, seconds)` waits for a condition.",
             Idempotency = McpIdempotency.Unsafe)]
         public static JObject ExecuteCode(
             [McpArg("code", "C# statements to run. Use `return <expr>;` to return a value.")]
@@ -155,16 +158,25 @@ namespace UnityMCP.Editor.Tools
                 "request is assembled by hand — a shell heredoc, string concatenation — because " +
                 "backslashes and newlines in C# string literals are then easy to mangle, and the " +
                 "result is a compile error in generated source the caller never sees.")]
-            string codeBase64 = null)
+            string codeBase64 = null,
+            [McpArg("args", "Values for the snippet, read inside it as args[\"name\"] (a Newtonsoft JObject).")]
+            JObject args = null)
         {
             if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(codeBase64))
             {
                 throw new McpToolException("invalid_params", "Pass either 'code' or 'code_base64'.");
             }
 
-            return CodeExecutor.Execute(ToolArgs.Of(
+            var parameters = ToolArgs.Of(
                 ("code", code),
-                ("code_base64", codeBase64)));
+                ("code_base64", codeBase64));
+
+            if (args == null)
+            {
+                return CodeExecutor.Execute(parameters);
+            }
+
+            return CodeExecutor.Execute(CodeExecutor.ReadSnippet(parameters), args);
         }
 
         [McpTool(

@@ -206,6 +206,7 @@ See [Synthesizing, recording and replaying Editor input](input-tools.md) for det
 - `gameobject_set_transform` moves a RectTransform too, but what it writes is `localPosition`. The serialized `m_AnchoredPosition` catches up one call later. Reading it back with `inspect_read` immediately after the write therefore reports the old value for an object that has already moved. Use `reflect_read` to verify, or leave one call in between.
 - `execute_code` places the snippet in a method body, so a using directive there is a compile error. `System`, `System.Collections`, `System.Collections.Generic`, `System.Linq`, `System.Threading.Tasks`, `UnityEngine`, `UnityEditor`, `UnityEngine.SceneManagement` and `UnityEditor.SceneManagement` are already imported, and `Object` names `UnityEngine.Object`. Write any other type in full, as in `UnityEngine.Rendering.Volume`.
 - `execute_code` is not on the undo stack. Use the authoring tools for authoring.
+- `execute_code` supports top-level await and `McpSnippet.NextFrame()`, `Frames(n)` and `Until(condition, timeoutSeconds)`. See [async snippets and cancellation](async-snippets.md).
 
 An argument that takes a JSON object also accepts that object encoded as a string, provided it is strict JSON. A vector argument written as `{x, y, z}` also takes comma-separated numbers, as in `"1,2,3"`, or an array of two to four numbers, in `x`, `y`, `z`, `w` order. Other text is refused. Property values still need the JSON type their property takes.
 

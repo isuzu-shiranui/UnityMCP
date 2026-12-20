@@ -189,8 +189,11 @@ namespace UnityMCP.Editor.Core
                 () => ProtocolVersion,
                 this.RunningNotice);
 
-            this.loopWaker = new EditorLoopWaker(() => this.dispatcher.PendingCount > 0 || FrameSequencer.ActiveCount > 0);
+            this.loopWaker = new EditorLoopWaker(() => this.dispatcher.PendingCount > 0
+                || FrameSequencer.ActiveCount > 0 || SnippetExecution.ActiveCount > 0);
             this.dispatcher.WorkQueued = this.loopWaker.Demand;
+            FrameSequencer.Started += this.loopWaker.Demand;
+            SnippetExecution.Started += this.loopWaker.Demand;
             this.dispatcher.Pumped = this.mainThread.MarkPumped;
 
             EditorApplication.update += this.dispatcher.Pump;
@@ -308,6 +311,8 @@ namespace UnityMCP.Editor.Core
         {
             this.running = false;  // signals ListenerLoop to exit
             this.dispatcher.DrainAndFail("Unity MCP server stopped before this work started.");
+            SnippetExecution.CancelAll("Unity MCP server stopped.");
+            FrameSequencer.CancelAll("Unity MCP server stopped.");
             this.cancellationTokenSource?.Cancel();
             this.loopWaker.AlwaysOn = false;
 
@@ -341,11 +346,6 @@ namespace UnityMCP.Editor.Core
                 this.listenerThread.Join(2000);
                 this.listenerThread = null;
             }
-
-            // Multi-frame work is driven by EditorApplication.update, which keeps ticking after
-            // the listener is gone. Cancelling releases the requests waiting on it, which no
-            // longer have a route to answer on.
-            FrameSequencer.CancelAll("Unity MCP server stopped.");
 
             // IMPORTANT: Stop() does NOT touch SessionState.
             // Reload path (OnBeforeAssemblyReload) must preserve WasRunning=true,
@@ -1096,15 +1096,18 @@ namespace UnityMCP.Editor.Core
                 return;
             }
 
-            var cancelled = entry.Item.TryAbandon();
-            var payload = this.JobDetail(entry);
-
-            // Distinguishing these two matters: "cancelled" means the work provably never ran,
-            // "already_started" means the caller must assume its side effects happened.
-            payload["cancelled"] = cancelled;
-            payload["outcome"] = cancelled ? "cancelled_before_start" : "already_started";
+            var payload = this.CancelJob(entry);
 
             this.WriteEnvelope(response, 200, payload);
+        }
+
+        internal JObject CancelJob(McpJobRegistry.JobEntry entry)
+        {
+            var outcome = entry.Item.Cancel();
+            var payload = this.JobDetail(entry);
+            payload["cancelled"] = outcome == "cancelled_before_start";
+            payload["outcome"] = outcome;
+            return payload;
         }
 
         // ──────────────────────────────────────────────
@@ -1311,6 +1314,8 @@ namespace UnityMCP.Editor.Core
             this.Stop(withdrawDescriptor);
             EditorApplication.update -= this.dispatcher.Pump;
             EditorApplication.update -= this.mainThread.MarkPumped;
+            FrameSequencer.Started -= this.loopWaker.Demand;
+            SnippetExecution.Started -= this.loopWaker.Demand;
             this.loopWaker.Dispose();
 
             // Nothing will pump the queue after this point, so release anything still waiting

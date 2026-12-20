@@ -185,5 +185,16 @@ namespace UnityMCP.Editor.Tests
             Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
             Assert.That(thrown.Message, Does.StartWith(CodeExecutor.CompileErrorPrefix));
         }
+
+        [TestCase("await McpSnippet.NextFrame();", "return 1;")]
+        [TestCase("return 1;", "await McpSnippet.NextFrame();")]
+        public void AwaitedChangesAreRefusedBeforeCapturing(string change, string restore)
+        {
+            var thrown = Assert.Throws<McpToolException>(() => RenderTools.CaptureAb(
+                changeCode: change, restoreCode: restore, savePathPrefix: "Temp/ab"));
+            Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+            Assert.That(thrown.Message, Does.Contain("synchronously"));
+            Assert.That(SnippetExecution.ActiveCount, Is.Zero);
+        }
     }
 }

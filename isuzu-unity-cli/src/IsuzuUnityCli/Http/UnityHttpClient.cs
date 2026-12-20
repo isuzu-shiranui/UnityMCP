@@ -23,9 +23,9 @@ public sealed class UnityHttpClient
         _published = published;
     }
 
-    public Task<Envelope> GetAsync(InstanceDescriptor instance, string path, CancellationToken cancellation = default)
+    public Task<Envelope> GetAsync(InstanceDescriptor instance, string path, CancellationToken cancellation = default, bool retry = true)
     {
-        return SendAsync(instance, HttpMethod.Get, path, null, Idempotency.Safe, cancellation);
+        return SendAsync(instance, HttpMethod.Get, path, null, Idempotency.Safe, cancellation, retry);
     }
 
     public Task<Envelope> PostAsync(InstanceDescriptor instance, string path, JsonNode body, CancellationToken cancellation = default)
@@ -39,7 +39,8 @@ public sealed class UnityHttpClient
         string path,
         string? jsonBody,
         Idempotency idempotency,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default,
+        bool retry = true)
     {
         var stopwatch = Stopwatch.StartNew();
         var backoff = _options.InitialBackoffMs;
@@ -78,7 +79,7 @@ public sealed class UnityHttpClient
                 StageTrace.Mark("response");
                 var classification = RetryPolicy.Classify(idempotency, status);
 
-                if (classification != Classification.Retryable)
+                if (!retry || classification != Classification.Retryable)
                 {
                     if (string.IsNullOrWhiteSpace(body) && _published is not null && !_published(instance))
                     {
@@ -108,7 +109,7 @@ public sealed class UnityHttpClient
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException
                 or IOException or ObjectDisposedException)
             {
-                if (RetryPolicy.Classify(idempotency, e) == Classification.Fatal)
+                if (!retry || RetryPolicy.Classify(idempotency, e) == Classification.Fatal)
                 {
                     var code = RetryPolicy.CodeOf(e);
 
