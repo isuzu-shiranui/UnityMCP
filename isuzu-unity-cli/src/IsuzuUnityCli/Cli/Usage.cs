@@ -18,6 +18,8 @@ public static class Usage
                                          and answer with one exit code
           health                         Show the Editor's server status
           jobs [id]                      List background jobs, show one, or wait for one to end
+          wait                           Return once the Editor is open and would answer a call:
+                                         not compiling, not importing, not held by a dialog
           mcp-stdio                      Bridge stdio to the Editor's MCP endpoint (for MCP clients)
 
           setup                          Register with an MCP client and install the skill
@@ -39,7 +41,9 @@ public static class Usage
           --no-wait                      Return the first answer. By default a call waits for
                                          play mode to finish changing and for a job to end
           --wait-timeout <seconds>       How long that wait lasts (60 for play mode, 120 for a
-                                         job); running out exits 4 while the work goes on
+                                         job); running out exits 4 while the work goes on, 5
+                                         when a dialog is waiting for an answer, 6 when the
+                                         Editor is compiling, importing or inside another call
 
         OPTIONS
           --project <name>               Which Editor to use; needed when several are running.
@@ -59,6 +63,11 @@ public static class Usage
                                          on every request: every tool together is about 43,000 tokens
                                          and diagnostics alone is about 11,000
 
+        MCP-STDIO OPTIONS
+          --exclude <tool>[,<tool>]      Tools the client is neither offered nor allowed to call.
+                                         * stands for any run of characters: execute_*,*_delete
+          --read-only                    Only the tools that change nothing
+
         VERIFY OPTIONS
           --no-compile                   Skip the compile step
           --test                         Also run a test suite
@@ -71,8 +80,9 @@ public static class Usage
           --raw                          Print the JSON summary instead of the short report
 
           Exit codes: 0 verified, 1 compile or tests failed, 2 an option is wrong, 3 no
-          Editor or an ambiguous one, 4 timed out. Console errors are reported but never
-          fail the run, because entries from earlier in the session linger.
+          Editor or an ambiguous one, 4 timed out, 5 timed out on a dialog, 6 timed out
+          on a busy Editor. Console errors are reported but never fail the run, because
+          entries from earlier in the session linger.
 
         JOBS OPTIONS
           --wait                         Poll until the job ends and print only its last answer.
@@ -82,7 +92,22 @@ public static class Usage
                                          itself keeps running in the Editor
 
           Exit codes: 0 the job completed, 1 it failed or was cancelled, 2 an option is wrong,
-          3 no Editor or an ambiguous one, 4 the wait timed out.
+          3 no Editor or an ambiguous one, 4 the wait timed out, 5 it timed out on a dialog,
+          6 it timed out on a busy Editor.
+
+        WAIT OPTIONS
+          --timeout <seconds>            Give up after this long; defaults to 300. An Editor that
+                                         is not open yet is waited for as well
+          --raw                          Print the Editor's health report instead of the summary
+
+          Exit codes: 0 ready, 2 an option is wrong, 3 no Editor appeared or several to choose
+          from, 4 not ready in time, 5 a dialog is waiting for an answer (stderr names it, and
+          editor_dialog_press answers it), 6 still compiling, importing or inside a call.
+
+        WHEN A WAIT RUNS OUT
+          4                              Nothing visibly wrong; the work goes on. Wait again
+          5  error [awaiting_dialog]     A dialog needs an answer. Waiting again never ends
+          6  error [editor_busy]         Compiling, importing, or inside a call. Wait again
 
         ENVIRONMENT
           UNITY_MCP_STATE_DIR            Where the Editor writes its descriptors, when that is
@@ -151,6 +176,7 @@ public static class Usage
           isuzu-unity-cli call scene_browse_hierarchy --json '{"name":"Player","limit":5}'
           isuzu-unity-cli call execute_code --file snippet.cs
           isuzu-unity-cli jobs execute_code-3f2a-1 --wait
+          isuzu-unity-cli wait --timeout 600
           isuzu-unity-cli update --dry-run
           isuzu-unity-cli update
           isuzu-unity-cli doctor --fix

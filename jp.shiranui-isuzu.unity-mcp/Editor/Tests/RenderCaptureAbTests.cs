@@ -5,6 +5,7 @@ using NUnit.Framework;
 using UnityEngine;
 
 using UnityMCP.Editor.Core;
+using UnityMCP.Editor.Handlers;
 using UnityMCP.Editor.Tools;
 
 namespace UnityMCP.Editor.Tests
@@ -86,7 +87,7 @@ namespace UnityMCP.Editor.Tests
         [Test]
         public void AnImpossibleSettleWindowIsRefused()
         {
-            foreach (var frames in new[] { 0, 61 })
+            foreach (var frames in new[] { 0, 301 })
             {
                 var thrown = Assert.Throws<McpToolException>(
                     () => RenderTools.CaptureAb(
@@ -139,6 +140,50 @@ namespace UnityMCP.Editor.Tests
             Object.DestroyImmediate(doomed.gameObject);
 
             Assert.DoesNotThrow(() => RenderTools.Show(restore));
+        }
+
+        [Test]
+        public void HideAndChangeCodeAreOneOrTheOther()
+        {
+            Made("Shown", withRenderer: true);
+
+            var neither = Assert.Throws<McpToolException>(
+                () => RenderTools.CaptureAb(savePathPrefix: "Temp/ab"));
+            var both = Assert.Throws<McpToolException>(
+                () => RenderTools.CaptureAb(
+                    hide: new[] { "/Shown" }, changeCode: "return 1;", restoreCode: "return 0;",
+                    savePathPrefix: "Temp/ab"));
+
+            Assert.That(neither.Code, Is.EqualTo("invalid_params"));
+            Assert.That(neither.Message, Does.Contain("change_code"));
+            Assert.That(both.Code, Is.EqualTo("invalid_params"));
+            Assert.That(both.Message, Does.Contain("not both"));
+        }
+
+        [Test]
+        public void AChangeWithNoWayBackIsRefused()
+        {
+            var thrown = Assert.Throws<McpToolException>(
+                () => RenderTools.CaptureAb(changeCode: "return 1;", savePathPrefix: "Temp/ab"));
+
+            Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+            Assert.That(thrown.Message, Does.Contain("restore_code"));
+        }
+
+        /// <summary>
+        /// Found a frame later, the compile error would arrive as a failed job after the first
+        /// capture and its settle window had already been spent.
+        /// </summary>
+        [Test]
+        public void CodeThatDoesNotCompileIsRefusedBeforeAnyFrameIsSpent()
+        {
+            var thrown = Assert.Throws<McpToolException>(
+                () => RenderTools.CaptureAb(
+                    changeCode: "return 1;", restoreCode: "this is not C#",
+                    savePathPrefix: "Temp/ab"));
+
+            Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+            Assert.That(thrown.Message, Does.StartWith(CodeExecutor.CompileErrorPrefix));
         }
     }
 }

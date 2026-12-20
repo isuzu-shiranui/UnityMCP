@@ -19,6 +19,8 @@ public sealed class ProgramTests
     [InlineData("call", "--json")]
     [InlineData("verify", "--timeout")]
     [InlineData("tools", "--group")]
+    [InlineData("wait", "--timeout")]
+    [InlineData("mcp-stdio", "--exclude")]
     [InlineData("upgrade", "--release")]
     public async Task MissingValuesFailBeforeDiscoveryOrSetup(string command, string option)
     {

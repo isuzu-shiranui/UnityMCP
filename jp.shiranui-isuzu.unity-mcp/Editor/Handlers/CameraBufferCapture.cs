@@ -134,9 +134,10 @@ namespace UnityMCP.Editor.Handlers
                 return reversed ? far - (sample * (far - near)) : near + (sample * (far - near));
             }
 
-            return reversed
-                ? 1f / ((sample * ((1f / near) - (1f / far))) + (1f / far))
-                : 1f / ((sample * (1f - (far / near)) / far) + (1f / near));
+            // Interpolate reciprocal depth directly instead of subtracting nearly equal
+            // terms at the far plane. This keeps the endpoints stable on both runtimes.
+            double t = reversed ? 1d - sample : sample;
+            return (float)(1d / (((1d - t) / near) + (t / far)));
         }
 
         /// <summary>

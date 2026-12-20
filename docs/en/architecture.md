@@ -26,7 +26,7 @@ Unity Editor  :27200-27999  (HttpListener, 127.0.0.1 only)  ◀─────�
 - Tools are defined once, in the Editor. Put `[McpTool]` on a static C# method and its JSON Schema is derived from the signature. The generated tool is served to both the CLI and MCP clients.
 - MCP is served by the Editor itself. There is no separate server process.
 - Tools declaring `MainThread = false`, plus `/health`, `/jobs` and `/tools`, are served from a worker thread. They answer while the Editor main thread is blocked.
-- A call that does not finish in a few seconds returns a job id. It never returns a timeout while the work keeps running in the background. The `job_status` tool reports the result.
+- A call that does not finish in a few seconds returns a job id. It never returns a timeout while the work keeps running in the background. The `job_wait` tool waits for the end and returns the result, and `job_status` reads the state without waiting.
 - The port is derived from the project path into 27200-27999, so the URL is stable across restarts.
 - Every request needs a bearer token.
 

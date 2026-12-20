@@ -61,6 +61,11 @@ namespace UnityMCP.Editor.Tests
             // A caller who mistypes a marker name would otherwise read a reply that simply does not
             // mention it and conclude the marker never ran.
             Assert.That(profiler.Unavailable(), Does.Contain("NoSuchMarker.ThatAnyoneWouldDeclare"));
+
+            // Its GPU recorder fails with it, and a second entry for the same name reads as a
+            // second marker that is missing.
+            Assert.That(profiler.Unavailable(),
+                Does.Not.Contain(FrameProfiler.GpuKey("NoSuchMarker.ThatAnyoneWouldDeclare")));
         }
     }
 }

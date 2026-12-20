@@ -78,7 +78,7 @@ namespace UnityMCP.Editor.Handlers
 
                 // Checked here rather than in the loop: the loop compares against each name in
                 // turn, so one it does not know narrows nothing and every severity comes back.
-                var severities = typeFilter.Split(',').Select(t => t.Trim()).ToArray();
+                var severities = typeFilter.Split(',').Select(t => t.Trim().ToLowerInvariant()).ToArray();
                 if (severities.Any(t => t != "all" && t != "error" && t != "warning" && t != "log"))
                     throw new McpToolException("invalid_params", $"'{typeFilter}' is not a severity list. Use all, error, warning or log, separated by commas.");
 

@@ -128,6 +128,36 @@ namespace UnityMCP.Editor.Handlers
         }
 
         /// <summary>
+        /// Compiles a snippet into the cache without running it, answering with the compile error
+        /// or null.
+        /// </summary>
+        /// <remarks>
+        /// For a tool that runs a snippet frames after it was called: a compile error found then
+        /// arrives as a failed job, after the frames before it have been spent.
+        /// </remarks>
+        internal static string Precompile(string code)
+        {
+            var wrappedCode = Wrap(code);
+            var hash = Hash(wrappedCode);
+
+            if (CompiledCache.ContainsKey(hash))
+            {
+                return null;
+            }
+
+            var compiled = Compile(wrappedCode, code, out var errors);
+
+            if (compiled == null)
+            {
+                return CompileErrorPrefix + "\n" + string.Join("\n", errors);
+            }
+
+            CompiledCache[hash] = compiled;
+            WarnIfDomainGrowing();
+            return null;
+        }
+
+        /// <summary>
         /// Reads the snippet from either <c>code</c> or <c>code_base64</c>.
         /// </summary>
         /// <remarks>

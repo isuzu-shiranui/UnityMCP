@@ -100,10 +100,43 @@ namespace UnityMCP.Editor.Settings
             candidates.Add(Path.Combine(root, Path.Combine(folders), fileName));
         }
 
-        /// <summary>The shell command that installs the CLI, shown to the user and run by the Settings window.</summary>
-        public static string InstallCommand()
+        /// <remarks>
+        /// No agreement flags: the person running it answers winget's own prompts in the terminal.
+        /// </remarks>
+        public const string WingetInstallCommand = "winget install --id IsuzuShiranui.IsuzuUnityCli -e --source winget";
+
+        /// <summary>Whether winget's command is installed for this user. A file check only; nothing is run.</summary>
+        /// <remarks>
+        /// winget.exe there is an app execution alias, a reparse point with no contents.
+        /// </remarks>
+        public static bool WingetPresent()
         {
-            return Path.DirectorySeparatorChar == '\\'
+            var path = WingetAliasPath(Environment.GetEnvironmentVariable);
+            return path != null && File.Exists(path);
+        }
+
+        internal static string WingetAliasPath(Func<string, string> environment)
+        {
+            var local = environment("LOCALAPPDATA");
+            return string.IsNullOrEmpty(local) ? null : Path.Combine(local, "Microsoft", "WindowsApps", "winget.exe");
+        }
+
+        /// <summary>The command that installs the CLI, shown to the user and run by the Settings window.</summary>
+        /// <remarks>
+        /// winget when it is there, so the CLI is updated and removed the way winget installs are.
+        /// A winget that fails is not followed by the script: winget also exits non-zero when the
+        /// package is already installed or the agreement was declined, and the script would then
+        /// install a second copy.
+        /// </remarks>
+        public static string InstallCommand(bool isWindows, bool wingetPresent)
+        {
+            return isWindows && wingetPresent ? WingetInstallCommand : ScriptInstallCommand(isWindows);
+        }
+
+        /// <summary>The install script's one-liner, for a machine without winget.</summary>
+        public static string ScriptInstallCommand(bool isWindows)
+        {
+            return isWindows
                 ? $"irm {InstallScriptUrlWindows} | iex"
                 : $"curl -fsSL {InstallScriptUrlUnix} | sh";
         }

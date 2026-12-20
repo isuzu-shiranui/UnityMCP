@@ -864,7 +864,9 @@ namespace UnityMCP.Editor.Core
                 }
             }
 
-            var result = this.mcpEndpoint.Handle(request.HttpMethod, headers, body, request.QueryString["group"]);
+            var result = this.mcpEndpoint.Handle(request.HttpMethod, headers, body, request.QueryString["group"],
+                request.QueryString["exclude"],
+                request.QueryString["readonly"]);
 
             if (result.Allow != null)
             {
@@ -1179,6 +1181,9 @@ namespace UnityMCP.Editor.Core
                 ["stalledMs"] = this.MainThreadStalledMs,
                 ["dialog"] = dialogs.Length > 0 ? dialogs[0].ToJson() : null,
                 ["dialogDetection"] = EditorDialogs.IsSupported ? "windows" : "unavailable",
+                // What the stall is, in a word a program can branch on: "dialog" is a question
+                // someone has to answer, the others end on their own or not at all.
+                ["blockedBy"] = MainThreadWatch.BlockedBy(dialogs.Length > 0 ? dialogs[0] : null, this.MainThreadStalledMs),
             };
         }
 

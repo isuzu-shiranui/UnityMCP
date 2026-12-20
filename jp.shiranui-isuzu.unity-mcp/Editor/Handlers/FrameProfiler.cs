@@ -52,10 +52,17 @@ namespace UnityMCP.Editor.Handlers
         /// <summary>Counters that were asked for but never reported anything but zero.</summary>
         public List<string> Silent { get; } = new();
 
+        /// <summary>GPU times of named markers that never reported anything but zero.</summary>
+        public List<string> SilentGpu { get; } = new();
+
         public static bool FrameTimingSettingOn => PlayerSettings.enableFrameTimingStats;
 
         private readonly List<(string Key, bool Nanoseconds, bool Accumulates, ProfilerRecorder Recorder)> recorders = new();
         private readonly HashSet<string> frameTimed = new();
+        private readonly HashSet<string> gpuTimed = new();
+
+        /// <summary>Key the GPU time of a marker is reported under, beside its CPU time.</summary>
+        public static string GpuKey(string marker) => marker + " (gpu)";
 
         public FrameProfiler(int frames, IReadOnlyList<string> markers)
         {
@@ -83,6 +90,15 @@ namespace UnityMCP.Editor.Handlers
             {
                 this.recorders.Add((marker, true, false,
                     ProfilerRecorder.StartNew(ProfilerCategory.Scripts, marker, frames)));
+
+                // A render pass's cost is on the GPU, and its CPU sample only covers recording the
+                // commands. The GPU recorder carries time only for a marker sampled into a command
+                // buffer, as ProfilingSampler does; any other marker reads zero on every frame.
+                var gpuKey = GpuKey(marker);
+                this.recorders.Add((gpuKey, true, false,
+                    ProfilerRecorder.StartNew(ProfilerCategory.Scripts, marker, frames,
+                        ProfilerRecorderOptions.Default | ProfilerRecorderOptions.GpuRecorder)));
+                this.gpuTimed.Add(gpuKey);
             }
         }
 
@@ -93,7 +109,8 @@ namespace UnityMCP.Editor.Handlers
 
             foreach (var (key, _, _, recorder) in this.recorders)
             {
-                if (!recorder.Valid)
+                // A marker that does not resolve fails both of its recorders; naming it once is enough.
+                if (!recorder.Valid && !this.gpuTimed.Contains(key))
                 {
                     missing.Add(key);
                 }
@@ -108,8 +125,20 @@ namespace UnityMCP.Editor.Handlers
 
             foreach (var (key, nanoseconds, accumulates, recorder) in this.recorders)
             {
-                if (!recorder.Valid || recorder.Count == 0)
+                if (!recorder.Valid)
                 {
+                    continue;
+                }
+
+                // A marker never sampled into a command buffer sends its GPU recorder nothing at
+                // all, rather than zeros, and would otherwise vanish from the reply unexplained.
+                if (recorder.Count == 0)
+                {
+                    if (this.gpuTimed.Contains(key))
+                    {
+                        this.SilentGpu.Add(key);
+                    }
+
                     continue;
                 }
 
@@ -131,9 +160,9 @@ namespace UnityMCP.Editor.Handlers
                 // A frame-timing counter the manager is not feeding reports zero on every frame,
                 // and a handful of stray nanoseconds rounds to the same zero. Either way it says
                 // nothing about the frame, so it is named as silent rather than printed as 0.0.
-                if (this.frameTimed.Contains(key) && worst.Value<double>() == 0d)
+                if ((this.frameTimed.Contains(key) || this.gpuTimed.Contains(key)) && worst.Value<double>() == 0d)
                 {
-                    this.Silent.Add(key);
+                    (this.gpuTimed.Contains(key) ? this.SilentGpu : this.Silent).Add(key);
                     continue;
                 }
 

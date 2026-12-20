@@ -53,9 +53,8 @@ namespace UnityMCP.Editor.Tests
 
         /// <summary>
         /// The filter compares against four names. One that matches none of them narrows nothing,
-        /// so a caller asking for "ERROR" is handed every log line and reads it as the errors.
+        /// so a caller asking for "errors" is handed every log line and reads it as the errors.
         /// </summary>
-        [TestCase("ERROR")]
         [TestCase("errors")]
         [TestCase("fatal")]
         public void ASeverityTheFilterDoesNotKnowIsRefused(string severity)
@@ -90,6 +89,19 @@ namespace UnityMCP.Editor.Tests
 
             Assert.That(everything["inConsole"].Value<int>(), Is.EqualTo(errorsOnly["inConsole"].Value<int>()),
                 "what the console holds is the same for both reads");
+        }
+
+        /// <summary>
+        /// The Console window and LogType both spell the severities with a capital, and a caller
+        /// that copies one of them was refused.
+        /// </summary>
+        [Test]
+        public void SeveritiesAreReadWhateverTheirCase()
+        {
+            var lower = LogReader.ReadLogs(ToolArgs.Of(("type", "error,warning"), ("limit", 1)));
+            var capitalised = LogReader.ReadLogs(ToolArgs.Of(("type", "Error, Warning"), ("limit", 1)));
+
+            Assert.That(capitalised["total"].Value<int>(), Is.EqualTo(lower["total"].Value<int>()));
         }
     }
 }

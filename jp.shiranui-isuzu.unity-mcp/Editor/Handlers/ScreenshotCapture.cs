@@ -133,7 +133,8 @@ namespace UnityMCP.Editor.Handlers
                 return CaptureCameraView(
                     view, maxSize, requestedWidth, requestedHeight, savePath,
                     parameters["camera"]?.ToString(),
-                    parameters["focus"]?.ToString());
+                    parameters["focus"]?.ToString(),
+                    RendersAtView(parameters));
             }
 
             // Unknown view name — surface as invalid_params so clients get a proper error envelope.
@@ -142,6 +143,28 @@ namespace UnityMCP.Editor.Handlers
             throw new McpScreenshotException(
                 "invalid_params",
                 $"Unknown view '{view}'. Supported: {string.Join(", ", supported)}",
+                400);
+        }
+
+        /// <summary>Reads <c>renderAt</c>: "capture" (the default) or "view".</summary>
+        internal static bool RendersAtView(JObject parameters)
+        {
+            var renderAt = parameters["renderAt"]?.ToString();
+
+            if (string.IsNullOrEmpty(renderAt) || renderAt == "capture")
+            {
+                return false;
+            }
+
+            if (renderAt == "view")
+            {
+                return true;
+            }
+
+            throw new McpScreenshotException(
+                "invalid_params",
+                $"'{renderAt}' is not a render_at. Use 'capture' to render at the size asked for, "
+                + "or 'view' to render at the view's own size and scale only the picture.",
                 400);
         }
 
@@ -178,6 +201,64 @@ namespace UnityMCP.Editor.Handlers
             }
 
             yield return FrameStep.Done(shot);
+        }
+
+        /// <summary>Largest warmup_frames one capture may ask for.</summary>
+        internal const int MaxWarmupFrames = 300;
+
+        /// <summary>
+        /// Lets <paramref name="frames"/> Editor frames pass, rendering the capture's camera once in
+        /// each.
+        /// </summary>
+        /// <remarks>
+        /// In edit mode nothing renders a camera unless a view repaints, so waiting alone leaves
+        /// temporal anti-aliasing, auto exposure and anything else that converges over frames
+        /// exactly where it was. Each frame here renders the camera at the size the capture will
+        /// use and queues a player loop update, which runs [ExecuteAlways] scripts. Neither moves
+        /// Time.frameCount or Time.time in edit mode, so an effect keyed on the frame number does
+        /// not converge there. <paramref name="shot"/> is null for a panel view, which has no
+        /// camera and is repainted instead.
+        /// </remarks>
+        internal static IEnumerable<FrameStep> WarmFrames(CameraShot? shot, int frames)
+        {
+            for (var i = 0; i < frames; i++)
+            {
+                EditorApplication.QueuePlayerLoopUpdate();
+
+                if (shot.HasValue)
+                {
+                    Warm(shot.Value);
+                }
+                else
+                {
+                    UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+                }
+
+                yield return FrameStep.Wait();
+            }
+        }
+
+        /// <summary><see cref="CaptureCompiled"/> after <see cref="WarmFrames"/>.</summary>
+        internal static IEnumerator<FrameStep> CaptureWarmed(JObject parameters, CameraShot? shot, int frames)
+        {
+            foreach (var step in WarmFrames(shot, frames))
+            {
+                yield return step;
+            }
+
+            using var capture = CaptureCompiled(parameters);
+
+            while (capture.MoveNext())
+            {
+                var step = capture.Current;
+
+                if (step.IsDone)
+                {
+                    step.Result["warmupFrames"] = frames;
+                }
+
+                yield return step;
+            }
         }
 
         /// <summary>
@@ -361,48 +442,185 @@ namespace UnityMCP.Editor.Handlers
             }
         }
 
+        /// <summary>The camera a capture renders through and the sizes it renders and returns at.</summary>
+        internal readonly struct CameraShot
+        {
+            public readonly Camera Camera;
+            public readonly int RenderWidth;
+            public readonly int RenderHeight;
+            public readonly int OutputWidth;
+            public readonly int OutputHeight;
+
+            public CameraShot(Camera camera, int renderWidth, int renderHeight, int outputWidth, int outputHeight)
+            {
+                this.Camera = camera;
+                this.RenderWidth = renderWidth;
+                this.RenderHeight = renderHeight;
+                this.OutputWidth = outputWidth;
+                this.OutputHeight = outputHeight;
+            }
+        }
+
+        /// <summary>
+        /// Resolves the camera and the sizes for a "game" or "scene" capture, or returns null with
+        /// <paramref name="error"/> set.
+        /// </summary>
+        /// <remarks>
+        /// With <paramref name="renderAtView"/> the camera renders at the size of the view it
+        /// normally draws into and only the picture is scaled. Rendering at any other size changes
+        /// what the pipeline sees: a different shape is a different frustum, and anything that
+        /// depends on the render resolution - culling by screen size, per-camera history - is
+        /// computed for a frame the view never shows.
+        /// </remarks>
+        internal static CameraShot? ResolveShot(
+            string view, int maxSize, int? requestedWidth, int? requestedHeight, string named,
+            bool renderAtView, out string error)
+        {
+            var camera = ResolveCamera(view, named, out error);
+
+            if (camera == null)
+            {
+                return null;
+            }
+
+            SourceSize(view, camera, out var sourceWidth, out var sourceHeight);
+
+            if (requestedWidth > MaxRequestedEdge || requestedHeight > MaxRequestedEdge)
+            {
+                throw new McpScreenshotException(
+                    "invalid_params",
+                    $"width and height are capped at {MaxRequestedEdge}. A picture costs a "
+                    + "model by its area, and this one would be larger than any view of it needs.",
+                    400);
+            }
+
+            int outputWidth;
+            int outputHeight;
+
+            if (renderAtView)
+            {
+                if (sourceWidth <= 0 || sourceHeight <= 0)
+                {
+                    error = "Invalid capture dimensions";
+                    return null;
+                }
+
+                var aspect = (float)sourceWidth / sourceHeight;
+
+                if (requestedWidth.HasValue && requestedHeight.HasValue)
+                {
+                    // Scaling a picture to another shape stretches it, which is the distortion
+                    // rendering at the view's size is there to keep out.
+                    var asked = (float)requestedWidth.Value / requestedHeight.Value;
+
+                    if (Math.Abs(asked - aspect) / aspect > 0.01f)
+                    {
+                        throw new McpScreenshotException(
+                            "invalid_params",
+                            $"render_at 'view' renders at the view's {sourceWidth}x{sourceHeight} and "
+                            + $"only scales the picture, so {requestedWidth}x{requestedHeight} would "
+                            + "stretch it. Give only width or only height, or neither and use max_size.",
+                            400);
+                    }
+
+                    outputWidth = requestedWidth.Value;
+                    outputHeight = requestedHeight.Value;
+                }
+                else if (requestedWidth.HasValue)
+                {
+                    outputWidth = requestedWidth.Value;
+                    outputHeight = Mathf.Max(1, Mathf.RoundToInt(outputWidth / aspect));
+                }
+                else if (requestedHeight.HasValue)
+                {
+                    outputHeight = requestedHeight.Value;
+                    outputWidth = Mathf.Max(1, Mathf.RoundToInt(outputHeight * aspect));
+                }
+                else
+                {
+                    var scale = Math.Min(1f, Math.Min((float)maxSize / sourceWidth, (float)maxSize / sourceHeight));
+                    outputWidth = Mathf.Max(1, Mathf.RoundToInt(sourceWidth * scale));
+                    outputHeight = Mathf.Max(1, Mathf.RoundToInt(sourceHeight * scale));
+                }
+
+                if (outputWidth <= 0 || outputHeight <= 0)
+                {
+                    error = "Invalid capture dimensions";
+                    return null;
+                }
+
+                return new CameraShot(camera, sourceWidth, sourceHeight, outputWidth, outputHeight);
+            }
+
+            var captureWidth = requestedWidth ?? sourceWidth;
+            var captureHeight = requestedHeight ?? sourceHeight;
+
+            if (captureWidth <= 0 || captureHeight <= 0)
+            {
+                error = "Invalid capture dimensions";
+                return null;
+            }
+
+            // max_size shapes what the caller did not ask for. Applying it to an explicit
+            // width or height contradicted their documented meaning and said nothing about it.
+            var sized = requestedWidth.HasValue || requestedHeight.HasValue;
+
+            if (!sized && (captureWidth > maxSize || captureHeight > maxSize))
+            {
+                var scale = Math.Min((float)maxSize / captureWidth, (float)maxSize / captureHeight);
+                captureWidth = Mathf.Max(1, Mathf.RoundToInt(captureWidth * scale));
+                captureHeight = Mathf.Max(1, Mathf.RoundToInt(captureHeight * scale));
+            }
+
+            return new CameraShot(camera, captureWidth, captureHeight, captureWidth, captureHeight);
+        }
+
+        /// <summary>
+        /// Renders the camera once at the capture's size and discards the picture, so whatever the
+        /// pipeline carries from one frame to the next has seen one more frame at that size.
+        /// </summary>
+        internal static void Warm(CameraShot shot)
+        {
+            var camera = shot.Camera;
+
+            // The frames between two warm renders are enough for the camera to be destroyed.
+            if (camera == null)
+            {
+                return;
+            }
+
+            var rt = RenderTexture.GetTemporary(shot.RenderWidth, shot.RenderHeight, 24, RenderTextureFormat.ARGB32);
+            var previousTargetTexture = camera.targetTexture;
+
+            try
+            {
+                camera.targetTexture = rt;
+                camera.Render();
+            }
+            finally
+            {
+                camera.targetTexture = previousTargetTexture;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+
         private static JObject CaptureCameraView(
             string view, int maxSize, int? requestedWidth, int? requestedHeight,
-            string savePath, string named = null, string focus = null)
+            string savePath, string named = null, string focus = null, bool renderAtView = false)
         {
             try
             {
-                var camera = ResolveCamera(view, named, out var refusal);
+                var resolved = ResolveShot(view, maxSize, requestedWidth, requestedHeight, named, renderAtView, out var refusal);
 
-                if (camera == null)
+                if (resolved == null)
                 {
                     return new JObject { ["error"] = refusal };
                 }
 
-                SourceSize(view, camera, out var sourceWidth, out var sourceHeight);
-
-                var captureWidth = requestedWidth ?? sourceWidth;
-                var captureHeight = requestedHeight ?? sourceHeight;
-
-                if (captureWidth <= 0 || captureHeight <= 0)
-                {
-                    return new JObject { ["error"] = "Invalid capture dimensions" };
-                }
-
-                if (requestedWidth > MaxRequestedEdge || requestedHeight > MaxRequestedEdge)
-                {
-                    throw new McpScreenshotException(
-                        "invalid_params",
-                        $"width and height are capped at {MaxRequestedEdge}. A picture costs a "
-                        + "model by its area, and this one would be larger than any view of it needs.",
-                        400);
-                }
-
-                // max_size shapes what the caller did not ask for. Applying it to an explicit
-                // width or height contradicted their documented meaning and said nothing about it.
-                var sized = requestedWidth.HasValue || requestedHeight.HasValue;
-
-                if (!sized && (captureWidth > maxSize || captureHeight > maxSize))
-                {
-                    var scale = Math.Min((float)maxSize / captureWidth, (float)maxSize / captureHeight);
-                    captureWidth = Mathf.Max(1, Mathf.RoundToInt(captureWidth * scale));
-                    captureHeight = Mathf.Max(1, Mathf.RoundToInt(captureHeight * scale));
-                }
+                var shot = resolved.Value;
+                var camera = shot.Camera;
+                var captureWidth = shot.RenderWidth;
+                var captureHeight = shot.RenderHeight;
 
                 // Before the picture is paid for, not after, and against the shape the picture
                 // will have: the frustum the render uses comes from the capture's own dimensions.
@@ -415,6 +633,7 @@ namespace UnityMCP.Editor.Handlers
                 var previousActiveRT = RenderTexture.active;
 
                 Texture2D tex2d = null;
+                Texture2D scaled = null;
                 try
                 {
                     camera.targetTexture = rt;
@@ -427,9 +646,22 @@ namespace UnityMCP.Editor.Handlers
                     tex2d.Apply();
                     RenderTexture.active = previousActiveRT;
 
+                    var picture = tex2d;
+
+                    if (shot.OutputWidth != captureWidth || shot.OutputHeight != captureHeight)
+                    {
+                        scaled = ResizeTexture(tex2d, shot.OutputWidth, shot.OutputHeight);
+                        picture = scaled;
+                    }
+
                     var delivered = Deliver(
-                        tex2d.EncodeToPNG(), view, captureWidth, captureHeight, savePath,
+                        picture.EncodeToPNG(), view, picture.width, picture.height, savePath,
                         Tools.ObjectResolve.PathOf(camera.gameObject));
+
+                    if (renderAtView)
+                    {
+                        delivered["renderedAt"] = $"{captureWidth}x{captureHeight}";
+                    }
 
                     if (framing != null)
                     {
@@ -447,6 +679,11 @@ namespace UnityMCP.Editor.Handlers
                     if (tex2d != null)
                     {
                         UnityEngine.Object.DestroyImmediate(tex2d);
+                    }
+
+                    if (scaled != null)
+                    {
+                        UnityEngine.Object.DestroyImmediate(scaled);
                     }
                 }
             }

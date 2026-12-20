@@ -17,6 +17,7 @@ isuzu-unity-cli call <tool> [...]        # ツールの実行
 isuzu-unity-cli verify [...]             # 再コンパイル・テスト・結果の要約を 1 回で
 isuzu-unity-cli jobs [id]                # ジョブの一覧、または指定 ID の状態
 isuzu-unity-cli jobs <id> --wait         # 終わるまで待って、最後の結果だけを表示
+isuzu-unity-cli wait [--timeout <秒>]    # Editor が呼び出しに応じられるようになるまで待つ
 isuzu-unity-cli setup [--mcp] [...]      # スキルの導入と MCP エンドポイントの登録
 isuzu-unity-cli doctor [--fix]           # 何がどこに入っているかの診断と修復
 isuzu-unity-cli update [--dry-run]       # CLI とパッケージを揃えて更新
@@ -24,6 +25,8 @@ isuzu-unity-cli upgrade [--release vX]   # CLI の更新
 isuzu-unity-cli uninstall [--yes]        # 消す対象の一覧表示と削除
 isuzu-unity-cli mcp-stdio --project <n>  # Claude Desktop 向け stdio ブリッジ
 isuzu-unity-cli mcp-stdio --group <g>    # クライアントに渡すツールをグループで絞る
+isuzu-unity-cli mcp-stdio --exclude <t>  # 名前を挙げたツールを外す（* が使える）
+isuzu-unity-cli mcp-stdio --read-only    # 何も変更しないツールだけにする
 ```
 
 ## call
@@ -34,7 +37,7 @@ isuzu-unity-cli call console_read_logs --type error --limit 20
 isuzu-unity-cli call scene_browse_hierarchy --json '{"name":"Player","limit":5}'
 isuzu-unity-cli call execute_code --file snippet.cs
 isuzu-unity-cli call play_mode_status --project MyGame
-isuzu-unity-cli call play_mode_status --raw          # 結果だけでなく応答全体を表示
+isuzu-unity-cli call play_mode_status --raw          # 結果だけでなくレスポンス全体を表示
 ```
 
 値の型は自動で決まります。`--limit 20` は数値として送られます。`--active_only true` は真偽値として送られます。同じオプションを 2 回以上書くと配列になります（`--paths one --paths two`）。引用符が通らないシェルで配列を渡すのはこの書き方です。
@@ -43,7 +46,7 @@ isuzu-unity-cli call play_mode_status --raw          # 結果だけでなく応�
 
 - `--values.speed 45` は `{"values":{"speed":45}}` として送られます。区切るのは最初の `.` だけなので、`--values.m_LocalPosition.x 2` のキーは `m_LocalPosition.x` です。
 - `--args-file args.json` は、ファイルに書いた JSON オブジェクトを引数として読みます。BOM 付きでも読めます。コマンドラインのオプションはファイルの同名のキーより優先されます。
-- `--position '{x:1,y:0,z:2}'` のように、値が数値だけの JSON は、二重引用符が消えていても元の形に戻して送ります。Windows PowerShell 5.1 はネイティブ実行ファイルに渡す引数から二重引用符を取り除くためです。値に語を含むもの（`{m_Text:true}` など）は、文字列だったか真偽値だったかを区別できないので拒否します。
+- `--position '{x:1,y:0,z:2}'` のように、値が数値だけの JSON は、二重引用符が消えていても元の形に戻して送ります。Windows PowerShell 5.1 はネイティブバイナリに渡す引数から二重引用符を取り除くためです。値に語を含むもの（`{m_Text:true}` など）は、文字列だったか真偽値だったかを区別できないので拒否します。
 
 ツール名の後ろに `--name value` の形になっていない語が残ったときは、捨てずに終了コード 2 で止まります。
 
@@ -52,7 +55,7 @@ isuzu-unity-cli call play_mode_status --raw          # 結果だけでなく応�
 - `play_mode_play` と `play_mode_stop` は、Play モードの切り替えが終わるまで `play_mode_status` を問い合わせ、その状態を表示します。途中のドメインリロードも待ちます。Editor が Play モードに入らなかったとき（コンパイルエラーなど）は `error [play_refused]` と理由を出して終了コード 1 を返します。
 - job ID が返ったときは、そのジョブの終わりまで待って結果を表示します。
 - 待ちの上限は `--wait-timeout <秒>` で変えられます。既定は Play モードの切り替えが 60 秒、ジョブが 120 秒です。上限に達しても処理は Editor の中で続いていて、終了コード 4 を返します。
-- `--no-wait` を付けると、最初の応答をそのまま表示して戻ります。
+- `--no-wait` を付けると、最初のレスポンスをそのまま表示して戻ります。
 
 JSON は端末では整形して出力し、パイプやリダイレクトのときは詰めて出力します。端末でも詰めたいときは `--compact` を付けてください。
 
@@ -84,7 +87,7 @@ Unity プロジェクトのフォルダーの中から実行したのに、そ�
 
 一度選択すると、`verify`、`jobs --wait`、`mcp-stdio` は同じプロジェクトパスにだけ再接続します。ポート、トークン、製品名の変更には追従しますが、別のプロジェクトへ自動的に切り替わることはありません。同じパスの descriptor が複数あるときは、それぞれのトークンで `/health` に問い合わせ、応答した 1 つを使います。応答が 1 つに決まらないときと、そのパスを開いている Editor が無いときは、理由と切り替え方を表示して停止します。別のプロジェクトを使うには、コマンドを新しく実行してください。`mcp-stdio` の場合は MCP サーバーを再起動します。
 
-`mcp-stdio` は Editor を開く前に起動でき、最初にプロジェクトを選択した時点で接続先を固定します。絶対プロジェクトパスを持たない descriptor も初回の接続には使えますが、接続失敗後に安全に再検出することはできません。
+`mcp-stdio` は Editor を開く前に起動でき、最初にプロジェクトを選択した時点でエンドポイントを固定します。絶対プロジェクトパスを持たない descriptor も初回の接続には使えますが、接続失敗後に安全に再検出することはできません。
 
 次のときは、同じプロジェクトでも再接続を断ります。いずれもパスの書き方が変わるためです。
 
@@ -100,14 +103,18 @@ Unity プロジェクトのフォルダーの中から実行したのに、そ�
 | 1 | エラー（`verify` ではコンパイルエラー、テスト失敗、または判定不能のテスト） |
 | 2 | 引数の誤り。そのコマンドが持たないオプション、値の無いオプション、`call` にツール名が無い場合に返ります。`verify` の `--timeout` に正の数でない値、`--logs` に 0 以上の整数でない値を渡した場合も同じです |
 | 3 | Editor が見つからない、候補が複数あって決められない、選んだプロジェクトに再接続できない、または Editor がトークンを拒否し続けた |
-| 4 | `verify` または `jobs --wait` の `--timeout` 超過、`call` の `--wait-timeout` 超過 |
+| 4 | `verify`、`jobs --wait`、`wait` の `--timeout` 超過、`call` の `--wait-timeout` 超過。目に見える原因はなく、処理は続いています |
+| 5 | 待ちが尽きた時点で、Editor がダイアログの答えを待っている。stderr に `error [awaiting_dialog]` と題名・ボタンが出ます。もう一度待っても終わりません。`editor_dialog_press` で答えてください |
+| 6 | 待ちが尽きた時点で、Editor がコンパイル中、インポート中、または別の呼び出しの中にいる。stderr に `error [editor_busy]` が出ます。もう一度待てば進みます |
 | 130 | Ctrl+C による中断 |
 
 エラーは stderr に出力されます。そのため、そのままスクリプトに組み込めます。
 
+4.4.2 までは、待ちが尽きると理由にかかわらず 4 を返していました。4 だけを見ているスクリプトは、5 と 6 も待ちの超過として扱ってください。5 と 6 の区別は Editor の `/health` から読みます。ダイアログの検出は Windows 限定なので、他の OS ではダイアログで止まっていても 6 か 4 になります。
+
 ## verify
 
-`verify` は、スクリプトを編集したあとの一連の操作を 1 回の呼び出しにまとめます。再コンパイルを要求し、ドメインリロードが終わるのを待ちます。そのあとエラーを集め、テストを実行し、結果を要約します。
+`verify` は、スクリプトを編集したあとの一連の操作を 1 回のコールにまとめます。再コンパイルをリクエストし、ドメインリロードが終わるのを待ちます。そのあとエラーを集め、テストを実行し、結果を要約します。
 
 ```bash
 isuzu-unity-cli verify                       # 再コンパイル → エラー抽出 → コンソールのエラー
@@ -137,11 +144,26 @@ isuzu-unity-cli verify --raw                 # 要約を JSON で
 
 `isuzu-unity-cli jobs` はジョブの一覧を表示します。`isuzu-unity-cli jobs <id>` は指定した ID の状態と結果を表示します。
 
-`call` は既定でジョブの終わりまで待ちます。`--no-wait` を付けたときや待ちの上限に達したときに job ID が返ったら、同じ呼び出しをやり直さないでください。処理はまだ動いています。やり直すと 2 回実行されます。
+`call` は既定でジョブの終わりまで待ちます。`--no-wait` を付けたときや待ちの上限に達したときに job ID が返ったら、同じコールをやり直さないでください。処理はまだ動いています。やり直すと 2 回実行されます。
 
 `--wait` を付けると、終わるまで一定間隔で問い合わせて、最後の答えだけを表示します。待っている間に Editor を止めているもの（コンパイル中、ダイアログが出ている、メインスレッドが戻ってこない）は標準エラーへ出します。終了コードは、ジョブが完了したとき 0、失敗または取り消しのとき 1、オプションの誤りで 2、Editor が見つからないか複数あって決められないとき 3、待ちを打ち切ったとき 4 です。
 
 `--timeout <秒>`（既定 300）で待ちを打ち切ります。打ち切ってもジョブ自体は Editor の中で動き続けます。
+
+## wait
+
+`wait` は、Editor が呼び出しに応じられる状態になるまで待ちます。Unity を起動した直後や、スクリプトを書き換えた直後に、次の呼び出しの前に置きます。
+
+```bash
+isuzu-unity-cli wait                 # 既定は 300 秒まで
+isuzu-unity-cli wait --timeout 600   # 初回のインポートが長いプロジェクト
+```
+
+待つ対象は 4 つです。Editor がまだ開いていない、ドメインリロード中でサーバーが止まっている、コンパイル中かインポート中、メインスレッドがダイアログなどで止まっている、のどれかである間は戻りません。準備ができると `{"ready":true,"project":...,"unity":...,"waitedSec":...}` を表示して 0 を返します。`--raw` は代わりに `/health` の内容を表示します。
+
+ダイアログは、見つけた時点で題名とボタンを stderr に出します。時間切れを待たずに答えられるようにするためです。答えれば、そのまま待ちが続いて 0 で終わります。
+
+終了コードは、準備ができたとき 0、オプションの誤りで 2、Editor が現れなかったとき 3、時間内に準備ができなかったとき 4、ダイアログが答えを待っているとき 5、コンパイル中・インポート中・別の呼び出しの中のとき 6 です。Editor が複数起動していて選べないときは、待たずに 3 で止まります。待っても解決しないためです。
 
 ## tools
 
@@ -175,9 +197,9 @@ isuzu-unity-cli update --project X # そのプロジェクトのパッケージ�
 isuzu-unity-cli update --release v4.3.1 # CLI とパッケージをそのバージョンに揃える（古いバージョンにも戻せる）
 ```
 
-パッケージの導入経路 6 通りのうち 4 通りはここからは更新できません。その場合は、動かす手順を名指しで示します。
+パッケージのインストール方法 6 通りのうち 4 通りはここからは更新できません。その場合は、動かす手順を名指しで示します。
 
-| 導入経路 | `update` の動作 |
+| インストール方法 | `update` の動作 |
 |---|---|
 | `Packages/manifest.json` の git URL | 依存のタグを書き換える |
 | レジストリのバージョン指定 | バージョンを書き換える |
@@ -196,7 +218,7 @@ CLI を winget か `dotnet tool` で入れた場合、`update` と `upgrade` は
 ```bash
 isuzu-unity-cli doctor          # 何がどこに入っているか、古いものが残っていないか
 isuzu-unity-cli doctor --fix    # 直せるものは直す（古くなったスキル、ポートが変わった登録など）
-isuzu-unity-cli upgrade         # CLI だけを最新版に更新（--release でバージョン指定）
+isuzu-unity-cli upgrade         # CLI だけを最新バージョンに更新（--release でバージョン指定）
 isuzu-unity-cli uninstall       # 消す対象を一覧表示するだけ
 isuzu-unity-cli uninstall --yes # 実行
 ```
@@ -222,7 +244,7 @@ trace response           20.2 ms
 trace reported           20.4 ms
 ```
 
-`runtime-start` は、OS が記録したプロセス開始時刻から `Main` に入るまでです。これは実行ファイル自身の起動時間にあたります。
+`runtime-start` は、OS が記録したプロセス開始時刻から `Main` に入るまでです。これはバイナリ自身の起動時間にあたります。
 
 `resolved` までが descriptor の読み取りです。`connected` から `response` までが Editor 側の処理時間です。フォーカスの無い Editor では、この区間が長くなります。詳しくは [トラブルシューティング](troubleshooting.md) の `loopWaker` の項を参照してください。
 
@@ -245,7 +267,7 @@ Windows 側では追加の設定が必要です。`netsh interface portproxy` �
 | `%LOCALAPPDATA%\UnityMCP\cache\` | ツールカタログのキャッシュ |
 | `%LOCALAPPDATA%\UnityMCP\tools\` | [定義ツール](defined-tools.md)の JSON ファイル |
 | `%LOCALAPPDATA%\UnityMCP\recordings\` | [入力ツール](input-tools.md)の記録 |
-| CLI 本体 | `dotnet tool install` ならグローバルツールの置き場所に置かれます。インストールスクリプトならユーザーごとの実行ファイル置き場に置かれます |
+| CLI 本体 | `dotnet tool install` ならグローバルツールの置き場所に置かれます。インストールスクリプトならユーザーごとのバイナリ置き場に置かれます |
 | `~/.claude/skills/isuzu-unity-cli/` | Claude Code 向けスキル（`setup` で導入）。`CLAUDE_CONFIG_DIR` を設定していれば、その配下に置かれます |
 | `~/.codex/skills/isuzu-unity-cli/` | Codex 向けスキル（`setup` で導入）。`CODEX_HOME` を設定していれば、その配下に置かれます |
 | MCP クライアント設定の `isuzu-unity` エントリ | `setup --mcp` で追加されます |

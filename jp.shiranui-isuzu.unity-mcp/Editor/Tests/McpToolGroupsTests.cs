@@ -150,6 +150,99 @@ namespace UnityMCP.Editor.Tests
             Assert.That(call.Body["result"]["isError"], Is.Null);
         }
 
+        [Test]
+        public void ExcludeTakesAToolOutOfTheListAndRefusesItsCall()
+        {
+            var catalog = ToolCatalog.BuildFromTypes(new[] { typeof(Tools) });
+            var runner = new ToolCallRunner(new McpMainThreadDispatcher(), new McpJobRegistry(), () => 250);
+            var endpoint = new McpStreamableHttpEndpoint(() => catalog, runner.Run, () => "x");
+            var list = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
+
+            var listed = endpoint.Handle("POST", null, list, null, "odd_name,gameobject_*");
+            Assert.That(ToolsOf(listed).Select(t => t["name"].Value<string>()),
+                Is.EquivalentTo(new[] { "console_read_logs_x", "render_compare_x" }));
+
+            var call = endpoint.Handle("POST", null,
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"odd_name\"}}", null, "odd_name");
+            Assert.That(call.Body["result"]["isError"].Value<bool>(), Is.True);
+            Assert.That(call.Body["result"]["content"][0]["text"].Value<string>(),
+                Does.Contain("tool_disabled").And.Contain("exclude=odd_name"));
+
+            // A name that matches nothing is not an error: the tool set follows the installed packages.
+            var absent = endpoint.Handle("POST", null, list, null, "timeline_*");
+            Assert.That(ToolsOf(absent).Count, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void ReadOnlyLeavesOnlyTheToolsPublishedAsReadOnly()
+        {
+            var catalog = ToolCatalog.BuildFromTypes(new[] { typeof(Tools) });
+            var runner = new ToolCallRunner(new McpMainThreadDispatcher(), new McpJobRegistry(), () => 250);
+            var endpoint = new McpStreamableHttpEndpoint(() => catalog, runner.Run, () => "x");
+
+            var listed = endpoint.Handle("POST", null, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", null, null, "1");
+            var tools = ToolsOf(listed);
+            Assert.That(tools.Select(t => t["name"].Value<string>()),
+                Is.EquivalentTo(new[] { "console_read_logs_x", "render_compare_x" }));
+            Assert.That(tools.All(t => t["annotations"]["readOnlyHint"].Value<bool>()), Is.True);
+
+            var call = endpoint.Handle("POST", null,
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"gameobject_create_x\"}}", null, null, "true");
+            Assert.That(call.Body["result"]["isError"].Value<bool>(), Is.True);
+            Assert.That(call.Body["result"]["content"][0]["text"].Value<string>(), Does.Contain("read-only"));
+
+            var read = endpoint.Handle("POST", null,
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"console_read_logs_x\"}}", null, null, "1");
+            Assert.That(read.Body["result"]["isError"], Is.Null);
+
+            Assert.That(endpoint.Handle("POST", null, "{}", null, null, "maybe").Status, Is.EqualTo(400));
+        }
+
+        [Test]
+        public void GroupsCombineWithExcludeAndKeepTheJobHelpers()
+        {
+            var filter = McpToolFilter.Parse("rendering", "render_capture_*", null, out var error);
+
+            Assert.That(error, Is.Null);
+            Assert.That(filter.Lists("render_compare", "rendering", true), Is.True);
+            Assert.That(filter.Lists("render_capture_ab", "rendering", true), Is.False);
+            Assert.That(filter.Lists("console_read_logs", "diagnostics", true), Is.False);
+            Assert.That(filter.Lists("job_wait", "diagnostics", true), Is.True, "a narrowed client still has to follow a job");
+
+            var readOnly = McpToolFilter.Parse("rendering", null, "1", out _);
+            Assert.That(readOnly.Lists("job_wait", "diagnostics", true), Is.True);
+            Assert.That(readOnly.Lists("job_cancel", "diagnostics", false), Is.False, "cancelling changes something");
+
+            var explicitly = McpToolFilter.Parse(null, "job_*", null, out _);
+            Assert.That(explicitly.Lists("job_status", "diagnostics", true), Is.False, "naming a helper turns it off like any other tool");
+        }
+
+        [TestCase("execute_code", "execute_code", true)]
+        [TestCase("execute_code", "execute_code_x", false)]
+        [TestCase("execute_*", "execute_code", true)]
+        [TestCase("*_delete", "asset_delete", true)]
+        [TestCase("*_delete", "asset_delete_all", false)]
+        [TestCase("asset_*_package", "asset_export_package", true)]
+        [TestCase("asset_*_package", "asset_package", false)]
+        [TestCase("*", "anything", true)]
+        public void ExcludePatternsMatchWholeNames(string pattern, string name, bool expected)
+        {
+            Assert.That(McpToolFilter.Matches(pattern, name), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void TheSameFilterIsRenderedOnceWhateverOrderItWasWrittenIn()
+        {
+            var catalog = ToolCatalog.BuildFromTypes(new[] { typeof(Tools) });
+
+            Assert.That(ReferenceEquals(
+                catalog.McpToolsArrayUtf8(McpToolFilter.Parse(null, "odd_name,render_*", null, out _)),
+                catalog.McpToolsArrayUtf8(McpToolFilter.Parse(null, "render_*,odd_name", null, out _))), Is.True);
+            Assert.That(ReferenceEquals(
+                catalog.McpToolsArrayUtf8(McpToolFilter.None),
+                catalog.ToolsArrayUtf8(null, true)), Is.True, "an empty filter is the ordinary list");
+        }
+
         // The endpoint splices cached text in as JRaw, so the array only exists once serialised.
         private static JArray ToolsOf(EndpointResponse response) =>
             (JArray)JObject.Parse(response.Text)["result"]["tools"];

@@ -258,7 +258,7 @@ namespace UnityMCP.Editor.Core
             // MCP clients can only poll deferred calls with tools exposed by this list.
             // Keep the one polling helper even when diagnostics was not requested.
             var selected = mcpShape && groups != null && groups.Count > 0
-                ? this.Tools.Where(t => groups.Contains(t.Group) || t.Name == "job_status")
+                ? this.Tools.Where(t => groups.Contains(t.Group) || Array.IndexOf(McpToolFilter.JobHelpers, t.Name) >= 0)
                 : this.Select(groups);
             foreach (var descriptor in selected)
             {
@@ -283,6 +283,39 @@ namespace UnityMCP.Editor.Core
         {
             var key = (mcpShape ? "mcp|" : "rest|") + GroupKey(groups);
             return this.renderedUtf8.GetOrAdd(key, _ => System.Text.Encoding.UTF8.GetBytes(this.ToolsArrayJson(groups, mcpShape)));
+        }
+
+        /// <summary>How many renderings are kept. A filter is written into a URL by hand, so there are few.</summary>
+        private const int MaxRendered = 64;
+
+        /// <summary>
+        /// The MCP <c>tools</c> array for one connection's filter, as UTF-8.
+        /// </summary>
+        public byte[] McpToolsArrayUtf8(McpToolFilter filter)
+        {
+            if (filter == null || !filter.Restricts)
+            {
+                return this.ToolsArrayUtf8(filter?.Groups, mcpShape: true);
+            }
+
+            var key = "mcpf|" + filter.Key;
+            if (this.renderedUtf8.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
+            var rendered = System.Text.Encoding.UTF8.GetBytes(
+                "[" + string.Join(",", this.Tools
+                    .Where(t => filter.Lists(t.Name, t.Group, t.Idempotency == McpIdempotency.Safe))
+                    .Select(t => t.McpEntryJson)) + "]");
+
+            // The exclude list is free text from the request, so it must not grow this without bound.
+            if (this.renderedUtf8.Count < MaxRendered)
+            {
+                this.renderedUtf8[key] = rendered;
+            }
+
+            return rendered;
         }
 
         /// <summary>

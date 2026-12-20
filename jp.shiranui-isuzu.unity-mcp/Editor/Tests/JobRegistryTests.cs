@@ -284,6 +284,28 @@ namespace UnityMCP.Editor.Tests
         }
 
         [Test]
+        public void WaitForEndReturnsWhenTheJobEndsAndGivesUpWhenItDoesNot()
+        {
+            var item = McpMainThreadDispatcher.CreateDeferred();
+            var id = this.registry.Track(item, "build_player");
+            this.registry.TryGet(id, out var entry);
+
+            Assert.That(entry.WaitForEnd(50), Is.False, "nothing finished it");
+            Assert.That(entry.WaitForEnd(60_000, () => false), Is.False, "a stopping server releases the wait");
+
+            var finisher = new System.Threading.Thread(() =>
+            {
+                System.Threading.Thread.Sleep(50);
+                item.Complete(new JObject { ["built"] = true });
+            });
+            finisher.Start();
+
+            Assert.That(entry.WaitForEnd(10_000), Is.True);
+            finisher.Join();
+            Assert.That(entry.Status, Is.EqualTo("completed"));
+        }
+
+        [Test]
         public void AnOrdinaryResultIsStillACompletedJob()
         {
             var item = this.dispatcher.Submit(

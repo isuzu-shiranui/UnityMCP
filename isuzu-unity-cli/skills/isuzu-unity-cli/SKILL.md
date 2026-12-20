@@ -100,6 +100,7 @@ u call execute_code --file $env:TEMP\visible.cs
 | Waiting for | Do this |
 |---|---|
 | A job (an id from MCP, or exit code 4 here) | `isuzu-unity-cli jobs <id> --wait` in a background shell; it ends when the job does |
+| Unity to open, or to finish reloading | `isuzu-unity-cli wait` (add `--timeout 600` for a first import) |
 | Scripts to compile | `u verify` |
 | Assets or shaders edited outside Unity | `u call asset_reimport --path <path> --recursive true`, then the call that reads them |
 | Package Manager after a manifest change | No command waits for it: `package_resolve` answers before the resolve and the domain reload that follow. Say what you are waiting for and let the user tell you |
@@ -117,6 +118,8 @@ Editor.log belongs to whichever Editor started last.
 | `error [conflict]` | Several matches, or something covers the element you tried to click; the message names them |
 | `error [play_refused]` | Play mode did not start; `u verify` shows the compile errors |
 | exit code 4 | The wait ran out while the work continues; the message says how to pick it up |
+| exit code 5, `error [awaiting_dialog]` | A dialog needs an answer and waiting again never ends: `u call editor_dialog_list`, then `editor_dialog_press` |
+| exit code 6, `error [editor_busy]` | Compiling, importing, or inside another call; wait again |
 | `No running Unity Editor found` | Open the project in Unity first |
 
 More: `reference/tools.md` (tools by area), `reference/workflows.md` (dialogs, a stuck Editor,

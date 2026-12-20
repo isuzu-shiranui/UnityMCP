@@ -69,7 +69,10 @@ namespace UnityMCP.Editor.Tools
             [McpArg("frames", "How many frames to sample. A longer window smooths a spike out of " +
                               "the median; the worst frame is reported either way.")]
             int frames = 30,
-            [McpArg("markers", "ProfilerMarker names to sample as well, e.g. 'MySystem.Tick'.")]
+            [McpArg("markers", "ProfilerMarker names to sample as well, e.g. 'MySystem.Tick'. Each "
+                               + "is reported twice: its CPU time under its name, and its GPU time "
+                               + "under '<name> (gpu)', which is what a render pass named by its "
+                               + "ProfilingSampler costs.")]
             string[] markers = null)
         {
             if (frames < 1 || frames > MaxProfiledFrames)
@@ -134,6 +137,17 @@ namespace UnityMCP.Editor.Tools
                         + "player is where these read true.");
                 }
 
+                if (profiler.SilentGpu.Count > 0)
+                {
+                    result["silentGpu"] = new JArray(profiler.SilentGpu);
+                    notes.Add("No GPU time arrived for " + string.Join(", ", profiler.SilentGpu)
+                        + ". A marker carries GPU time only when it is sampled into a command buffer, "
+                        + "as ProfilingSampler and ProfilingScope do"
+                        + (UnityEngine.SystemInfo.supportsGpuRecorder
+                            ? ", and only on frames the camera actually renders."
+                            : "; this graphics device does not report GPU timings at all."));
+                }
+
                 if (missing.Count > 0)
                 {
                     result["unavailable"] = new JArray(missing);
@@ -156,25 +170,40 @@ namespace UnityMCP.Editor.Tools
         private const int MaxHidden = 50;
 
         /// <summary>Frames one call may let pass between changing the scene and capturing it.</summary>
-        private const int MaxSettleFrames = 60;
+        private const int MaxSettleFrames = 300;
 
         [McpTool(
             "render_capture_ab",
-            "Capture the frame as it is, capture it again with the named objects hidden, and report "
-            + "what changed - together with how much changes on its own. Two captures of an "
+            "Capture the frame as it is, capture it again with the named objects hidden or with a "
+            + "change made by 'change_code', and report what changed - together with how much "
+            + "changes on its own. Two captures of an "
             + "unchanged scene are not identical: animation, water, particles and temporal "
             + "anti-aliasing all move between frames, and a difference smaller than that movement "
             + "means nothing. The reply reports the noise alongside the change so the two can be "
             + "told apart, which looking at the two pictures cannot do. The objects are put back "
             + "before the call answers, and also if it is cancelled or the domain reloads - which "
             + "is the other reason to use this rather than hiding them from execute_code, where "
-            + "nothing restores them if the Editor stops.",
+            + "nothing restores them if the Editor stops. A change made by 'change_code' is undone "
+            + "by 'restore_code' on the same terms. Between captures the camera is rendered once "
+            + "a frame, so effects that converge over frames catch up in edit mode as well.",
             Idempotency = McpIdempotency.Unsafe,
             MaxResultSizeChars = 60000)]
         public static object CaptureAb(
             [McpArg("hide", "Hierarchy paths of the objects to hide for the second capture. Every "
-                            + "Renderer on them and under them is switched off.", Required = true)]
+                            + "Renderer on them and under them is switched off. Give this or "
+                            + "change_code.")]
             string[] hide = null,
+            [McpArg("change_code", "C# statements, run as execute_code runs them, that make the "
+                                   + "change to compare: set a material property, move a light, "
+                                   + "switch a feature. Give this or hide.")]
+            string changeCode = null,
+            [McpArg("restore_code", "C# statements that undo change_code. Required with it, and run "
+                                    + "after the last capture, and also when the call is cancelled "
+                                    + "or the domain reloads, so the scene is left as it was found.")]
+            string restoreCode = null,
+            [McpArg("render_at", "'capture' or 'view', as in capture_screenshot. 'view' keeps the "
+                                 + "render at the size the view draws at.")]
+            string renderAt = "capture",
             [McpArg("save_path_prefix", "Where the three PNGs go. '_before', '_repeat' and '_after' "
                                         + "are appended. Required: three pictures inline would cost "
                                         + "about as much as the rest of the session.", Required = true)]
@@ -189,10 +218,11 @@ namespace UnityMCP.Editor.Tools
             int? width = null,
             [McpArg("height", "Height to capture at.")]
             int? height = null,
-            [McpArg("settle_frames", "Editor frames to let pass between captures. Anything driven by "
-                                     + "a coroutine, a simulation or a temporal effect needs at least "
-                                     + "a frame to catch up, and it is also the window the noise is "
-                                     + "measured over, so it cannot be zero.")]
+            [McpArg("settle_frames", "Editor frames to let pass between captures, 1 to 300, with the "
+                                     + "camera rendered once in each. Anything driven by a coroutine, "
+                                     + "a simulation or a temporal effect needs at least a frame to "
+                                     + "catch up, and it is also the window the noise is measured "
+                                     + "over, so it cannot be zero.")]
             int settleFrames = 2,
             [McpArg("threshold", "Largest per-channel difference, 0-255, at or below which a pixel "
                                  + "counts as unchanged.")]
@@ -200,16 +230,31 @@ namespace UnityMCP.Editor.Tools
             [McpArg("grid", "Report the difference over a grid this many cells across. Clamped to 1-32.")]
             int grid = 8)
         {
-            if (hide == null || hide.Length == 0)
+            var hiding = hide != null && hide.Length > 0;
+            var changing = !string.IsNullOrWhiteSpace(changeCode);
+
+            if (hiding == changing)
             {
                 throw new McpToolException(
                     "invalid_params",
-                    "'hide' takes the hierarchy paths of the objects to switch off for the second "
-                    + "capture. With none there is no second capture to make, and capture_screenshot "
-                    + "is what takes a single picture.");
+                    hiding
+                        ? "Give 'hide' or 'change_code', not both. With both, a difference could not "
+                          + "be put down to either one."
+                        : "'hide' takes the hierarchy paths of the objects to switch off for the "
+                          + "second capture, and 'change_code' the C# that makes some other change. "
+                          + "With neither there is no second capture to make, and capture_screenshot "
+                          + "is what takes a single picture.");
             }
 
-            if (hide.Length > MaxHidden)
+            if (changing && string.IsNullOrWhiteSpace(restoreCode))
+            {
+                throw new McpToolException(
+                    "invalid_params",
+                    "'change_code' needs 'restore_code' to undo it. The call answers with the scene "
+                    + "as it found it, and only the caller knows what putting this change back takes.");
+            }
+
+            if (hiding && hide.Length > MaxHidden)
             {
                 throw new McpToolException(
                     "invalid_params",
@@ -246,13 +291,36 @@ namespace UnityMCP.Editor.Tools
                     409);
             }
 
-            // Resolved before the sequence starts so an unknown path is refused in this reply
-            // rather than a frame later, where it arrives as a failed job.
-            var renderers = Hidden(hide);
+            // Resolved before the sequence starts so an unknown path, a missing camera or code
+            // that does not compile is refused in this reply rather than a frame later, where it
+            // arrives as a failed job.
+            var renderers = hiding ? Hidden(hide) : null;
+
+            if (changing)
+            {
+                var compileError = CodeExecutor.Precompile(changeCode) ?? CodeExecutor.Precompile(restoreCode);
+
+                if (compileError != null)
+                {
+                    throw new McpToolException("invalid_params", compileError);
+                }
+            }
+
+            var shotArgs = ToolArgs.Of(("renderAt", renderAt));
+            var shot = ScreenshotCapture.ResolveShot(
+                view, maxSize, width, height, camera, ScreenshotCapture.RendersAtView(shotArgs), out var refusal);
+
+            if (shot == null)
+            {
+                throw new McpToolException("invalid_params", refusal);
+            }
+
+            var change = new AbChange(renderers, changeCode, restoreCode);
 
             return new DeferredToolResult(
                 FrameSequencer.Run(
-                    AbSequence(renderers, savePathPrefix, view, camera, maxSize, width, height, settleFrames, threshold, grid),
+                    AbSequence(change, shot.Value, savePathPrefix, view, camera, maxSize, width, height, renderAt,
+                        settleFrames, threshold, grid),
                     "render_capture_ab"));
         }
 
@@ -286,59 +354,139 @@ namespace UnityMCP.Editor.Tools
             return found.ToArray();
         }
 
-        private static IEnumerator<FrameStep> AbSequence(
-            Renderer[] renderers, string prefix, string view, string camera, int maxSize,
-            int? width, int? height, int settleFrames, int threshold, int grid)
+        /// <summary>What the second capture differs by: renderers to hide, or code to run.</summary>
+        private sealed class AbChange
         {
-            var restore = new List<KeyValuePair<Renderer, bool>>();
+            public AbChange(Renderer[] renderers, string changeCode, string restoreCode)
+            {
+                this.Renderers = renderers;
+                this.ChangeCode = changeCode;
+                this.RestoreCode = restoreCode;
+            }
 
+            public Renderer[] Renderers { get; }
+
+            public string ChangeCode { get; }
+
+            public string RestoreCode { get; }
+
+            public List<KeyValuePair<Renderer, bool>> Hidden { get; } = new();
+
+            /// <summary>True once change_code has run, whether or not it succeeded.</summary>
+            public bool Changed { get; set; }
+
+            /// <summary>Makes the change, answering with the error change_code reported, or null.</summary>
+            public string Apply()
+            {
+                if (this.Renderers != null)
+                {
+                    Hide(this.Renderers, this.Hidden);
+                    return null;
+                }
+
+                // Counted as changed before it runs: code that fails halfway may still have
+                // changed something, and restore_code is what puts that back.
+                this.Changed = true;
+                return (string)CodeExecutor.Execute(ToolArgs.Of(("code", this.ChangeCode)))["error"];
+            }
+
+            /// <summary>Undoes the change, answering with the error restore_code reported, or null.</summary>
+            public string Restore()
+            {
+                Show(this.Hidden);
+                this.Hidden.Clear();
+
+                if (!this.Changed)
+                {
+                    return null;
+                }
+
+                this.Changed = false;
+                return (string)CodeExecutor.Execute(ToolArgs.Of(("code", this.RestoreCode)))["error"];
+            }
+        }
+
+        private static IEnumerator<FrameStep> AbSequence(
+            AbChange change, ScreenshotCapture.CameraShot shot, string prefix, string view, string camera,
+            int maxSize, int? width, int? height, string renderAt, int settleFrames, int threshold, int grid)
+        {
             try
             {
-                var before = Shoot(prefix + "_before.png", view, camera, maxSize, width, height);
+                var before = Shoot(prefix + "_before.png", view, camera, maxSize, width, height, renderAt);
 
-                for (var i = 0; i < settleFrames; i++)
+                foreach (var step in ScreenshotCapture.WarmFrames(shot, settleFrames))
                 {
-                    yield return FrameStep.Wait();
+                    yield return step;
                 }
 
-                var repeat = Shoot(prefix + "_repeat.png", view, camera, maxSize, width, height);
+                var repeat = Shoot(prefix + "_repeat.png", view, camera, maxSize, width, height, renderAt);
 
-                Hide(renderers, restore);
+                var changeError = change.Apply();
 
-                for (var i = 0; i < settleFrames; i++)
+                if (changeError != null)
                 {
-                    yield return FrameStep.Wait();
+                    var restoreAfterFailure = change.Restore();
+
+                    throw new McpToolException(
+                        "tool_failed",
+                        "change_code failed, so there is no second capture to compare: " + changeError.TrimEnd('.', ' ') + "."
+                        + (restoreAfterFailure == null
+                            ? " restore_code has run."
+                            : " restore_code failed as well, so the scene may still carry part of the change: "
+                              + restoreAfterFailure),
+                        500);
                 }
 
-                var after = Shoot(prefix + "_after.png", view, camera, maxSize, width, height);
+                foreach (var step in ScreenshotCapture.WarmFrames(shot, settleFrames))
+                {
+                    yield return step;
+                }
+
+                var after = Shoot(prefix + "_after.png", view, camera, maxSize, width, height, renderAt);
+
+                // Undone before answering rather than left to the finally block, so a restore that
+                // fails is reported in the reply instead of lost.
+                var restoreError = change.Restore();
 
                 // Both pairs are the same number of frames apart, so the two numbers are
                 // comparable. Measuring the change against the first capture instead would span
                 // twice the window and count twice the movement as change.
                 var noise = Compare(before, repeat, threshold, grid);
-                var change = Compare(repeat, after, threshold, grid);
+                var difference = Compare(repeat, after, threshold, grid);
 
                 var noisePixels = (long)noise["changedPixels"];
-                var changePixels = (long)change["changedPixels"];
+                var changePixels = (long)difference["changedPixels"];
 
                 var result = new JObject
                 {
                     ["before"] = before,
                     ["repeat"] = repeat,
                     ["after"] = after,
-                    ["hiddenRenderers"] = renderers.Length,
+                    ["hiddenRenderers"] = change.Renderers?.Length,
                     ["noise"] = noise,
-                    ["change"] = change,
+                    ["change"] = difference,
                     ["measuredOver"] = $"{settleFrames} frame(s); noise is before against repeat, "
                                        + "change is repeat against after",
                     ["changeOverNoise"] = Math.Round((double)changePixels / Math.Max(1L, noisePixels), 2),
                 };
 
+                if (change.Renderers == null)
+                {
+                    result.Remove("hiddenRenderers");
+                }
+
+                if (restoreError != null)
+                {
+                    result["restoreError"] = "restore_code failed, so the scene may still carry the "
+                                             + "change: " + restoreError;
+                }
+
                 if (changePixels <= noisePixels)
                 {
-                    result["note"] = "Hiding these objects changed no more of the picture than two "
+                    result["note"] = (change.Renderers != null ? "Hiding these objects" : "The change")
+                                     + " changed no more of the picture than two "
                                      + "captures of the unchanged scene differ by, so this answers "
-                                     + "nothing about them. Something in the scene is moving between "
+                                     + "nothing about it. Something in the scene is moving between "
                                      + "frames; stop it, or compare a part of the picture the "
                                      + "movement does not reach.";
                 }
@@ -347,7 +495,7 @@ namespace UnityMCP.Editor.Tools
             }
             finally
             {
-                Show(restore);
+                change.Restore();
             }
         }
 
@@ -392,7 +540,8 @@ namespace UnityMCP.Editor.Tools
         }
 
         /// <summary>Takes one capture and answers with the path it was written to.</summary>
-        private static string Shoot(string path, string view, string camera, int maxSize, int? width, int? height)
+        private static string Shoot(
+            string path, string view, string camera, int maxSize, int? width, int? height, string renderAt)
         {
             var shot = ScreenshotCapture.Capture(ToolArgs.Of(
                 ("view", view),
@@ -400,7 +549,8 @@ namespace UnityMCP.Editor.Tools
                 ("maxSize", maxSize),
                 ("width", width),
                 ("height", height),
-                ("savePath", path)));
+                ("savePath", path),
+                ("renderAt", renderAt)));
 
             // The camera-based path reports a missing camera or an unusable size as a key on an
             // otherwise successful reply; unread, it would come back as a comparison of two files

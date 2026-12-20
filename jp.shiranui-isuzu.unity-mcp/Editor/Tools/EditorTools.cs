@@ -34,7 +34,12 @@ namespace UnityMCP.Editor.Tools
             "read the numbers with " +
             "inspect_read or reflect_read when a number would answer it. Name the object the " +
             "picture is about in 'focus' so a camera pointed somewhere else is refused rather " +
-            "than paid for.",
+            "than paid for. A 'game' or 'scene' capture renders the camera at the size asked for, " +
+            "and a size of another shape than the view is another frustum: culling, level of " +
+            "detail and anything the pipeline keeps per camera come out differently from what the " +
+            "view shows, so repeated captures at such a size are not comparable to it. Use " +
+            "render_at 'view' when the picture is evidence about the frame rather than a " +
+            "thumbnail.",
             Idempotency = McpIdempotency.Unsafe)]
         public static JObject CaptureScreenshot(
             [McpArg("view", "What to capture. 'game' and 'scene' render through the camera. " +
@@ -57,6 +62,20 @@ namespace UnityMCP.Editor.Tools
             [McpArg("camera", "Scene path of the camera to render 'game' through. Omit to use " +
                               "Camera.main, which is not necessarily the one you just made.")]
             string camera = null,
+            [McpArg("warmup_frames", "Editor frames to render the camera through before the " +
+                                     "capture, 0 to 300. Temporal anti-aliasing, auto exposure " +
+                                     "and other effects that converge over frames need these after " +
+                                     "a change or a domain reload; in edit mode nothing else renders " +
+                                     "the camera, so waiting alone does not converge them. Each " +
+                                     "frame renders at the size of the capture. Time.frameCount " +
+                                     "does not advance in edit mode, so an effect keyed on the " +
+                                     "frame number converges only in play mode.")]
+            int warmupFrames = 0,
+            [McpArg("render_at", "'capture' renders at the size asked for. 'view' renders at the " +
+                                 "size of the view the camera normally draws into and scales only " +
+                                 "the picture, so the frame is the one the view shows. 'game' and " +
+                                 "'scene' only.")]
+            string renderAt = "capture",
             [McpArg("focus", "Scene path of the object the picture is supposed to show. The call " +
                              "is refused when that object is outside what the camera sees, instead " +
                              "of returning a valid picture of somewhere else; otherwise the reply " +
@@ -72,7 +91,37 @@ namespace UnityMCP.Editor.Tools
                 ("height", height),
                 ("savePath", savePath),
                 ("camera", camera),
-                ("focus", focus));
+                ("focus", focus),
+                ("renderAt", renderAt));
+
+            if (warmupFrames < 0 || warmupFrames > ScreenshotCapture.MaxWarmupFrames)
+            {
+                throw new McpToolException(
+                    "invalid_params",
+                    $"'warmup_frames' takes 0 to {ScreenshotCapture.MaxWarmupFrames}; {warmupFrames} is outside that.");
+            }
+
+            if (warmupFrames > 0)
+            {
+                ScreenshotCapture.CameraShot? shot = null;
+
+                // Resolved now so a missing camera or an unusable size is refused in this reply,
+                // not after the frames have been spent.
+                if (view == "game" || view == "scene")
+                {
+                    shot = ScreenshotCapture.ResolveShot(
+                        view, maxSize, width, height, camera,
+                        ScreenshotCapture.RendersAtView(request), out var refusal);
+
+                    if (shot == null)
+                    {
+                        return new JObject { ["error"] = refusal };
+                    }
+                }
+
+                return new DeferredToolResult(FrameSequencer.Run(
+                    ScreenshotCapture.CaptureWarmed(request, shot, warmupFrames), "capture_screenshot"));
+            }
 
             if (!UnityEditor.ShaderUtil.anythingCompiling)
             {

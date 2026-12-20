@@ -9,7 +9,7 @@ reference, MCP client configuration and troubleshooting.
 
 ## Requirements
 
-- Unity 2022.3 or later. The EditMode suite is run on Unity 6000.0.35f1.
+- Unity 2022.3 or later. The EditMode suite is run on Unity 6000.0.35f1. Unity 7 beta EditMode tests have also been verified on 7000.0.0b1 (Windows).
 - A Git client, 2.14.0 or newer, on `PATH`. Unity's Package Manager runs it to fetch a package from a git URL.
 - `com.unity.nuget.newtonsoft-json` 3.2.1. It is resolved automatically as a dependency.
 - Node.js is not required. The downloaded CLI is a native binary and needs no runtime. The `dotnet tool` package instead runs on the .NET 10 SDK you install it with.

@@ -34,6 +34,8 @@ public sealed class McpStdioBridge : IDisposable
     private string? _lastKnownProject;
     private string? _sessionId;
     private readonly string? _groups;
+    private readonly string? _exclude;
+    private readonly bool _readOnly;
 
     public McpStdioBridge(
         TextReader input,
@@ -41,7 +43,9 @@ public sealed class McpStdioBridge : IDisposable
         Func<InstanceDescriptor> resolve,
         string? projectOption = null,
         HttpMessageHandler? handler = null,
-        string? groups = null)
+        string? groups = null,
+        string? exclude = null,
+        bool readOnly = false)
     {
         _input = input;
         _output = output;
@@ -50,6 +54,8 @@ public sealed class McpStdioBridge : IDisposable
             ? null
             : projectOption.Trim();
         _groups = string.IsNullOrWhiteSpace(groups) ? null : groups;
+        _exclude = string.IsNullOrWhiteSpace(exclude) ? null : exclude;
+        _readOnly = readOnly;
         _ownsHttp = handler is null;
 
         // The target is always loopback, so a system proxy would only turn every call into a
@@ -114,16 +120,35 @@ public sealed class McpStdioBridge : IDisposable
         }
     }
 
-    /// <summary>The endpoint to post to, narrowed to the groups this bridge was started for.</summary>
+    /// <summary>The endpoint to post to, narrowed to what this bridge was started for.</summary>
     /// <remarks>
     /// The endpoint has always taken <c>?group=</c>; without it a client is handed every tool and
-    /// pays for their descriptions on every request of the conversation.
+    /// pays for their descriptions on every request of the conversation. <c>exclude</c> and
+    /// <c>readonly</c> also stop the call, and need a package that knows them: an older one
+    /// ignores the two and offers everything.
     /// </remarks>
     private string Target(InstanceDescriptor descriptor)
     {
+        var query = new List<string>();
+
+        if (_groups is not null)
+        {
+            query.Add("group=" + Uri.EscapeDataString(_groups));
+        }
+
+        if (_exclude is not null)
+        {
+            query.Add("exclude=" + Uri.EscapeDataString(_exclude));
+        }
+
+        if (_readOnly)
+        {
+            query.Add("readonly=1");
+        }
+
         var url = descriptor.McpUrlOrDefault;
 
-        return _groups is null ? url : url + "?group=" + Uri.EscapeDataString(_groups);
+        return query.Count == 0 ? url : url + "?" + string.Join("&", query);
     }
 
     private async Task HandleAsync(string message, CancellationToken cancellation)

@@ -127,5 +127,28 @@ namespace UnityMCP.Editor.Tests
                 Object.DestroyImmediate(eye);
             }
         }
+
+        [Test]
+        public void AWarmupOutsideItsRangeIsRefused()
+        {
+            foreach (var frames in new[] { -1, ScreenshotCapture.MaxWarmupFrames + 1 })
+            {
+                var thrown = Assert.Throws<McpToolException>(
+                    () => EditorTools.CaptureScreenshot(warmupFrames: frames));
+
+                Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+                Assert.That(thrown.Message, Does.Contain("warmup_frames"));
+            }
+        }
+
+        [Test]
+        public void AnUnknownRenderAtIsRefusedRatherThanRenderedAtTheCaptureSize()
+        {
+            var thrown = Assert.Throws<McpScreenshotException>(
+                () => ScreenshotCapture.RendersAtView(new JObject { ["renderAt"] = "native" }));
+
+            Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+            Assert.That(thrown.Message, Does.Contain("'view'"));
+        }
     }
 }

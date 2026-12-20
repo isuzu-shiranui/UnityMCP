@@ -57,6 +57,7 @@ namespace UnityMCP.Editor.Settings
             ["Could not run {0}: {1}"] = "{0} を実行できませんでした: {1}",
             ["Refresh"] = "再確認",
             ["Copy command"] = "コマンドをコピー",
+            ["Without winget:"] = "winget を使わない場合:",
             ["Register an MCP client with the configuration below, or run isuzu-unity-cli setup --mcp."] =
                 "下の設定で MCP クライアントを登録してください。isuzu-unity-cli setup --mcp でも登録できます。",
             ["Command-line agents need the CLI. MCP clients reach the endpoint below without it."] =
@@ -138,6 +139,7 @@ namespace UnityMCP.Editor.Settings
             ["Could not run {0}: {1}"] = "Không thể chạy {0}: {1}",
             ["Refresh"] = "Kiểm tra lại",
             ["Copy command"] = "Sao chép lệnh",
+            ["Without winget:"] = "Nếu không dùng winget:",
             ["Register an MCP client with the configuration below, or run isuzu-unity-cli setup --mcp."] =
                 "Đăng ký ứng dụng khách MCP bằng cấu hình bên dưới, hoặc chạy isuzu-unity-cli setup --mcp.",
             ["Command-line agents need the CLI. MCP clients reach the endpoint below without it."] =
