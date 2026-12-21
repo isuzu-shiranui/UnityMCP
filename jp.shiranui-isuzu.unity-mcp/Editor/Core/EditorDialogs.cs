@@ -36,7 +36,8 @@ namespace UnityMCP.Editor.Core
         private const uint BmClick = 0x00F5;
         private const uint SmtoAbortIfHung = 0x0002;
         private const uint ReadTimeoutMs = 300;
-        private const uint ClickTimeoutMs = 3000;
+        private const uint WmCommand = 0x0111;
+        private const int CloseWaitMs = 2000;
 
         /// <summary>True on Windows, where the dialogs can be enumerated.</summary>
         public static bool IsSupported => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
@@ -81,25 +82,77 @@ namespace UnityMCP.Editor.Core
 
         /// <summary>
         /// Clicks the button whose text matches <paramref name="buttonText"/> on the dialog
-        /// <paramref name="handle"/> names. False when the dialog is gone or has no such button.
+        /// <paramref name="handle"/> names, and waits for the dialog to close.
         /// </summary>
-        public static bool Press(string handle, string buttonText)
+        /// <remarks>
+        /// The click goes to the dialog as the <c>WM_COMMAND</c> a pressed button sends its parent.
+        /// <c>BM_CLICK</c> works by faking a mouse press on the button and can do nothing when the
+        /// dialog is not the active window, which is how an agent's Editor usually is; it is kept as
+        /// the second attempt. Both are posted, since a send would wait on the main thread the
+        /// dialog holds.
+        /// </remarks>
+        public static PressOutcome Press(string handle, string buttonText)
         {
-            if (!IsSupported || !TryParseHandle(handle, out var hwnd) || !IsWindow(hwnd))
+            if (!IsSupported || !TryParseHandle(handle, out var hwnd) || !IsShowing(hwnd))
             {
-                return false;
+                return PressOutcome.NoDialog;
             }
 
             foreach (var button in Children(hwnd, "Button"))
             {
-                if (ButtonMatches(ReadText(button), buttonText))
+                if (!ButtonMatches(ReadText(button), buttonText))
                 {
-                    SendMessageTimeout(button, BmClick, IntPtr.Zero, IntPtr.Zero, SmtoAbortIfHung, ClickTimeoutMs, out _);
-                    return true;
+                    continue;
                 }
+
+                PostMessage(hwnd, WmCommand, (IntPtr)(GetDlgCtrlID(button) & 0xFFFF), button);
+                if (WaitClosed(hwnd))
+                {
+                    return PressOutcome.Closed;
+                }
+
+                PostMessage(button, BmClick, IntPtr.Zero, IntPtr.Zero);
+                return WaitClosed(hwnd) ? PressOutcome.Closed : PressOutcome.StillOpen;
             }
 
-            return false;
+            return PressOutcome.NoButton;
+        }
+
+        /// <summary>What <see cref="Press"/> did.</summary>
+        internal enum PressOutcome
+        {
+            /// <summary>The handle names no visible dialog.</summary>
+            NoDialog,
+
+            /// <summary>The dialog has no button with that text.</summary>
+            NoButton,
+
+            /// <summary>The button was pressed and the dialog went away.</summary>
+            Closed,
+
+            /// <summary>The button was pressed but the dialog is still showing.</summary>
+            StillOpen,
+        }
+
+        private static bool IsShowing(IntPtr hwnd)
+        {
+            return IsWindow(hwnd) && IsWindowVisible(hwnd);
+        }
+
+        private static bool WaitClosed(IntPtr hwnd)
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < CloseWaitMs)
+            {
+                if (!IsShowing(hwnd))
+                {
+                    return true;
+                }
+
+                System.Threading.Thread.Sleep(50);
+            }
+
+            return !IsShowing(hwnd);
         }
 
         /// <summary>
@@ -245,6 +298,8 @@ namespace UnityMCP.Editor.Core
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int capacity);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowText);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeoutMs, out IntPtr result);

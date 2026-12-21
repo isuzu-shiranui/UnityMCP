@@ -87,12 +87,23 @@ namespace UnityMCP.Editor.Tools
 
             var dialog = dialogs[0];
 
-            if (!EditorDialogs.Press(dialog.Handle, button))
+            switch (EditorDialogs.Press(dialog.Handle, button))
             {
-                throw new McpToolException(
-                    "button_not_found",
-                    $"The dialog \"{dialog.Title}\" has no button '{button}'. Its buttons are: {string.Join(" / ", dialog.Buttons)}.",
-                    404);
+                case EditorDialogs.PressOutcome.NoButton:
+                    throw new McpToolException(
+                        "button_not_found",
+                        $"The dialog \"{dialog.Title}\" has no button '{button}'. Its buttons are: {string.Join(" / ", dialog.Buttons)}.",
+                        404);
+                case EditorDialogs.PressOutcome.NoDialog:
+                    throw new McpToolException(
+                        "dialog_not_found",
+                        $"The dialog \"{dialog.Title}\" closed before its button could be pressed. editor_dialog_list shows what is open now.",
+                        404);
+                case EditorDialogs.PressOutcome.StillOpen:
+                    throw new McpToolException(
+                        "dialog_still_open",
+                        $"'{button}' was pressed on \"{dialog.Title}\" but the dialog is still showing. Answer it in the Editor.",
+                        409);
             }
 
             var pressed = dialog.Buttons.FirstOrDefault(b => EditorDialogs.ButtonMatches(b, button)) ?? EditorDialogs.DisplayText(button);

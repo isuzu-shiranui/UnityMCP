@@ -98,7 +98,7 @@ Three places tell you. `/health` reports `mainThread` with `stalledMs`, which is
 
 Every answer that returns a job, and every `job_status` result while it runs, appends a sentence to `message` naming the dialog's title, message and buttons when one is detected. When no dialog is visible but the main thread has not run for more than 5 seconds, the sentence says so instead. `isuzu-unity-cli call` and `verify` print that sentence on stderr.
 
-To recover, read the dialog with `editor_dialog_list` first. Then press a button with `editor_dialog_press`, passing the button's visible text and `confirm: true`. Buttons like `Don't Save` or `Discard` throw away unsaved work. When unsure press `Cancel`, fix the cause such as an unsaved scene, and repeat the original call.
+To recover, read the dialog with `editor_dialog_list` first. Then press a button with `editor_dialog_press`, passing the button's visible text and `confirm: true`. Buttons like `Don't Save` or `Discard` throw away unsaved work. When unsure press `Cancel`, fix the cause such as an unsaved scene, and repeat the original call. `editor_dialog_press` checks that the dialog closed after the press and returns `dialog_still_open` when it did not; answer the dialog in the Editor then.
 
 Once a button is pressed, the waiting job completes and `job_status` returns its result. Dialog detection works on Windows only. Elsewhere `editor_dialog_list` returns `supported: false`, and the dialog has to be answered in the Editor.
 
