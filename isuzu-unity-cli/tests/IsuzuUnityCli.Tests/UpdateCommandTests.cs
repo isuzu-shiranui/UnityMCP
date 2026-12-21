@@ -363,7 +363,12 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Equal(0, await Program.Run(["update"], quiet));
         Assert.DoesNotContain("Claude Desktop", before.ToString());
 
-        var extension = DesktopExtension.Directory()!;
+        // Claude Desktop has no Linux build, so there is no extension folder to look in.
+        if (DesktopExtension.Directory() is not { } extension)
+        {
+            return;
+        }
+
         Assert.StartsWith(home.Root, extension);
         Directory.CreateDirectory(extension);
         File.WriteAllText(Path.Combine(extension, "manifest.json"), """{"name":"isuzu-unity-cli","version":"4.4.2"}""");
