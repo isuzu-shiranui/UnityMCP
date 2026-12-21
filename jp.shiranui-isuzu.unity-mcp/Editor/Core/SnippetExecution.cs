@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 using UnityMCP.Editor.Handlers;
@@ -22,6 +23,7 @@ namespace UnityMCP.Editor.Core
 
         private readonly CancellationTokenSource cancellation = new();
         private readonly StringBuilder output = new();
+        private readonly List<UnityEngine.SceneManagement.Scene> savedScenes = new();
         private Task<object> task;
         private Func<object, JObject> serialize;
         private int cancelRequested;
@@ -33,6 +35,8 @@ namespace UnityMCP.Editor.Core
             this.Item = McpMainThreadDispatcher.CreateDeferred();
             this.Item.RequestCancellation = this.RequestCancellation;
             Application.logMessageReceived += this.CaptureLog;
+            EditorSceneManager.sceneSaving += FlushBeforeSave;
+            EditorSceneManager.sceneSaved += this.RecordSave;
         }
 
         public static SnippetExecution Current
@@ -125,6 +129,37 @@ namespace UnityMCP.Editor.Core
             }
         }
 
+        /// <summary>Paths of the scenes the snippet saved that hold unsaved changes once its Undo records are written.</summary>
+        /// <remarks>
+        /// Unity writes what <c>Undo.RecordObject</c> recorded only after the snippet returns, and
+        /// writing it dirties the scene again, so a snippet that records, saves and reads
+        /// <c>isDirty == false</c> still leaves its scene unsaved.
+        /// </remarks>
+        public string[] ScenesUnsavedAfterSave()
+        {
+            if (this.savedScenes.Count == 0)
+            {
+                return Array.Empty<string>();
+            }
+
+            Undo.FlushUndoRecordObjects();
+            var unsaved = new List<string>();
+            foreach (var scene in this.savedScenes)
+            {
+                if (scene.IsValid() && scene.isLoaded && scene.isDirty && !unsaved.Contains(scene.path))
+                {
+                    unsaved.Add(scene.path);
+                }
+            }
+
+            return unsaved.ToArray();
+        }
+
+        // Writes the pending Undo records first, so the file holds them and the scene stays clean after the save.
+        private static void FlushBeforeSave(UnityEngine.SceneManagement.Scene scene, string path) => Undo.FlushUndoRecordObjects();
+
+        private void RecordSave(UnityEngine.SceneManagement.Scene scene) => this.savedScenes.Add(scene);
+
         public static void CancelAll(string reason)
         {
             foreach (var execution in Active.ToArray())
@@ -170,6 +205,8 @@ namespace UnityMCP.Editor.Core
 
             this.disposed = true;
             Application.logMessageReceived -= this.CaptureLog;
+            EditorSceneManager.sceneSaving -= FlushBeforeSave;
+            EditorSceneManager.sceneSaved -= this.RecordSave;
             this.Item.RequestCancellation = null;
             this.cancellation.Dispose();
             Active.Remove(this);

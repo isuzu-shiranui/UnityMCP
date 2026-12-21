@@ -554,7 +554,7 @@ namespace McpCodeExecution
                     var flattened = Flatten(task, method.ReturnType == typeof(Task<object>));
                     if (!flattened.IsCompleted)
                     {
-                        execution.Observe(flattened, value => Result(value, execution.Output));
+                        execution.Observe(flattened, value => Result(value, execution));
                         deferred = true;
                         return new DeferredToolResult(execution.Item);
                     }
@@ -562,7 +562,7 @@ namespace McpCodeExecution
                     returnValue = flattened.GetAwaiter().GetResult();
                 }
 
-                return Result(returnValue, execution.Output);
+                return Result(returnValue, execution);
             }
             catch (Exception error)
             {
@@ -609,11 +609,11 @@ namespace McpCodeExecution
             ["output"] = output,
         });
 
-        private static JObject Result(object returnValue, string output)
+        private static JObject Result(object returnValue, SnippetExecution execution)
         {
             var result = new JObject
             {
-                ["output"] = output,
+                ["output"] = execution.Output,
             };
 
             var (token, note) = DescribeReturnValue(returnValue);
@@ -626,6 +626,12 @@ namespace McpCodeExecution
             if (note != null)
             {
                 result["note"] = note;
+            }
+
+            var unsaved = execution.ScenesUnsavedAfterSave();
+            if (unsaved.Length > 0)
+            {
+                result["unsavedScenes"] = new JArray(unsaved);
             }
 
             return Trim(result);

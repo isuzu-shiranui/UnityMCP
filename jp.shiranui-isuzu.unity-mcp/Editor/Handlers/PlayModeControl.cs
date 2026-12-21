@@ -182,6 +182,14 @@ namespace UnityMCP.Editor.Handlers
                 ["frameCount"] = Time.frameCount,
             };
         }
+        /// <summary>A condition written as an expression becomes the statement that returns it.</summary>
+        private static string UntilCode(string until)
+        {
+            if (string.IsNullOrWhiteSpace(until)) return null;
+            var code = until.Trim();
+            return System.Text.RegularExpressions.Regex.IsMatch(code, @"\breturn\b") ? code : "return " + code.TrimEnd(';', ' ') + ";";
+        }
+
         private static JObject Step(JObject parameters)
         {
             var count = parameters["count"]?.Value<int>() ?? 1;
@@ -189,6 +197,7 @@ namespace UnityMCP.Editor.Handlers
             var maxFrames = parameters["max_frames"]?.Value<int>() ?? 2000;
             var changes = parameters["changes"]?.Value<bool>() ?? false;
             var paths = (parameters["paths"] as JArray)?.Select(t => t.ToString()).Distinct().ToArray();
+            var until = UntilCode(parameters["until"]?.ToString());
             // Validate before checking play mode: an invalid request must not send the caller to
             // start play mode only to encounter the same invalid arguments on the next call.
             if (count < 1 || count > MaxStep)
@@ -199,6 +208,15 @@ namespace UnityMCP.Editor.Handlers
                 throw new McpToolException("invalid_params", "max_frames must be between 1 and 100000.");
             if (changes && (paths == null || paths.Length == 0 || paths.Length > 20))
                 throw new McpToolException("invalid_params", "changes needs paths, with 1 to 20 paths.");
+            if (until != null)
+            {
+                if (seconds.HasValue)
+                    throw new McpToolException("invalid_params", "until cannot be combined with seconds; max_frames or count caps it.");
+                if (CodeExecutor.HasTopLevelAwait(until))
+                    throw new McpToolException("invalid_params", "until is evaluated once a frame and must complete synchronously.");
+                var compileError = CodeExecutor.Precompile(until);
+                if (compileError != null) throw new McpToolException("invalid_params", "until: " + compileError);
+            }
             if (!EditorApplication.isPlaying) return NotPlaying("step");
             EditorApplication.isPaused = true;
             var from = Time.frameCount;
@@ -227,23 +245,40 @@ namespace UnityMCP.Editor.Handlers
                     }
                 }
             }
+            string untilError = null;
+            bool UntilMet()
+            {
+                if (until == null) return false;
+                var answer = CodeExecutor.Execute(ToolArgs.Of(("code", until)));
+                untilError = (string)answer["error"];
+                if (untilError == null && answer["returnValue"]?.Type != JTokenType.Boolean)
+                    untilError = "until must return a bool; it returned " + (answer["returnValue"]?.ToString(Newtonsoft.Json.Formatting.None) ?? "nothing") + ".";
+                return untilError == null && answer.Value<bool>("returnValue");
+            }
             if (changes) Sample(0);
-            var limit = seconds.HasValue ? maxFrames : Math.Min(count, maxFrames);
+            // Without count, until runs to max_frames; with it, count is the cap.
+            var limit = seconds.HasValue || (until != null && parameters["count"] == null) ? maxFrames : Math.Min(count, maxFrames);
             var steps = 0;
+            var met = UntilMet();
             // Step is synchronous: the frame has finished when it returns, so sampling here sees
             // each completed frame and the loop advances the requested number of frames.
-            for (; steps < limit && EditorApplication.isPlaying;)
+            for (; !met && untilError == null && steps < limit && EditorApplication.isPlaying;)
             {
                 EditorApplication.Step();
                 steps++;
                 if (changes) Sample(steps);
                 if (seconds.HasValue && (double)Time.time - startTime >= seconds.Value) break;
+                if (EditorApplication.isPlaying) met = UntilMet();
             }
             var result = GetStatus();
             result["steppedFrames"] = EditorApplication.isPlaying ? Time.frameCount - from : steps;
             result["stopReason"] = !EditorApplication.isPlaying ? "play_mode_ended"
+                : met ? "until"
+                : untilError != null ? "until_error"
                 : seconds.HasValue ? ((double)Time.time - startTime >= seconds.Value ? "seconds" : "max_frames")
+                : until != null && parameters["count"] == null ? "max_frames"
                 : steps >= count ? "count" : "max_frames";
+            if (untilError != null) result["untilError"] = untilError;
             if (changes) result["changes"] = logs;
             // Read before returning so the reported state belongs to the final stepped frame.
             else if (paths != null && paths.Length > 0) result["reads"] = Tools.ReflectTools.Many(paths);

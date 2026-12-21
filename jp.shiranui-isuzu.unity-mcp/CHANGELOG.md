@@ -15,6 +15,7 @@
 - MCP tools `job_wait` and `job_cancel`. `job_wait` answers when the job ends, or after `timeout_seconds` (25 by default, 50 at most) with what holds the Editor, so a client without a shell no longer polls `job_status`. `job_cancel` stops a job that has not started and says so when it already has.
 - The MCP URL takes `exclude=<tool>[,<tool>]`, where `*` stands for any run of characters, and `readonly=1`, which leaves the tools published with `readOnlyHint`. Both take the tools out of `tools/list` and refuse them on `tools/call` with `tool_disabled`. `mcp-stdio` passes them as `--exclude` and `--read-only`. They keep a tool out of a model's hands and are not a security boundary: the same token still calls every tool over `/tools/<name>`.
 - `/health` reports `mainThread.blockedBy`: `dialog`, `call`, `progress`, `stalled` or null.
+- `play_mode_step` takes `until`, C# that returns a bool, evaluated before stepping and after every frame; stepping stops at the first true with `stopReason: until`. With `changes`, one call reproduces a state and returns how the watched values got there.
 
 ### Changed
 - MCP and REST job cancellation report `cancelled_before_start`, `cancel_requested`, `already_started` or `already_finished`. Async snippets can catch cancellation and continue. Domain reload and server shutdown fail pending snippets with `execution_interrupted`; the CLI never replays those calls and ends a job wait when its server connection is lost.
@@ -27,6 +28,11 @@
 - A wait that runs out says why in its exit code. `call`, `jobs --wait`, `verify` and `wait` exit 5 with `error [awaiting_dialog]` when a dialog is waiting for an answer and 6 with `error [editor_busy]` when the Editor is compiling, importing or inside another call; 4 is left for a wait with nothing visibly wrong. All three used to be 4, so a caller branching on the code could not tell slow work from an Editor that would not move until someone pressed a button. A script that checks for 4 alone should take 5 and 6 as a timeout too. `verify --raw` carries the same as `blockedBy`. The dialog is read from `/health`, so the codes also work against an older package.
 - A call that becomes a job over MCP, and the MCP instructions, name `job_wait` as the way to hear when it ends.
 - A group filter on the MCP URL keeps `job_wait` and `job_cancel` in the list beside `job_status`.
+
+### Fixed
+- A snippet that changed an object with `Undo.RecordObject` and then saved its scene left the scene unsaved. Unity writes a recorded change a few Editor updates after the snippet returns, and writing it marks the scene dirty again, after the snippet had read `isDirty` as false. Recorded changes are now written before a scene the snippet saves.
+- A change recorded after the snippet saved its scene left the scene looking saved. It is now marked dirty, and the reply names the scene in `unsavedScenes`.
+- `System.Reflection` is imported in a snippet, so the reflection call a compile error suggests for a private member compiles as written.
 
 ## [4.4.2] - 2026-09-17
 

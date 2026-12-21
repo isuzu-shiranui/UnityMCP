@@ -61,7 +61,7 @@ intact when a snippet is piped in; Windows PowerShell 5.1 sends `?` in its place
 | Add a script, then use it | one command: write the file, `u verify`, `u call gameobject_add_component --object_path /<name> --component_type <Class> --values.<field> <v>`, `u call scene_save`. A name without a leading `/` is looked up anywhere in the scene |
 | Why a camera does not draw an object | the second snippet below gives every usual cause in one call; fix the one it shows with `inspect_write`, then `u call scene_save` |
 | Exception in play mode | `u call play_mode_play`, `u call play_mode_step --count 150`, `u call console_read_logs --type error --stack_trace true --limit 5` |
-| A value while playing, or its value after each call that changes it | `u call play_mode_play --paused`, then `u call play_mode_step --seconds 3 --changes --paths '@scene:/<object>/<Component>/<field>'`: `changes` lists `[frame, time, value]` each time the value changed, which is its value right after the code that changed it. No breakpoints or source reading needed |
+| A value while playing, or its value after each call that changes it | `u call play_mode_play --paused`, then `u call play_mode_step --seconds 3 --changes --paths '@scene:/<object>/<Component>/<field>'`: `changes` lists `[frame, time, value]` each time the value changed, which is its value right after the code that changed it. No breakpoints or source reading needed. `--until '<C# bool>'` in place of `--seconds` stops at the first frame it is true |
 | Press a uGUI button | `u call ui_click --text <label>` (or `--object_path`): `textChanges` shows the text it changed |
 | Save the scene | `u call scene_save` |
 | Change something, let the Editor render, then read the result | one `execute_code` with `await McpSnippet.Frames(8);` between the change and the read |
@@ -107,8 +107,8 @@ return new { cameraObjectActive = cam.gameObject.activeInHierarchy, cameraEnable
 - Statements with `return <value>`. `System`, `System.Linq`, `UnityEngine`, `UnityEditor` and both
   `SceneManagement` namespaces are imported. `McpSnippet` has `PathOf(go)`, `Find(path)`,
   `IdOf(obj)` and `All<T>(includeInactive)`.
-- Record scene edits with `Undo.RegisterCreatedObjectUndo` or `Undo.RecordObject`, then save with
-  `u call scene_save` rather than inside the snippet.
+- Record scene edits with `Undo.RegisterCreatedObjectUndo` or `Undo.RecordObject`, then save in the
+  snippet or with `u call scene_save`. `unsavedScenes` in a reply names a scene saved but changed since.
 - A compile error names the line and column in your snippet.
 - `await` works at the top level. `McpSnippet.Frames(n)` lets the Editor update n times and
   `McpSnippet.Until(condition, seconds)` waits for a condition, so no sleep loop between calls is needed.

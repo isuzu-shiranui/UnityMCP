@@ -185,6 +185,28 @@ namespace UnityMCP.Editor.Tests
         }
 
         /// <summary>
+        /// A stop condition that cannot run is refused before play mode is checked, so fixing it
+        /// is not preceded by a trip into play mode.
+        /// </summary>
+        [TestCase("Foo()", "Compilation failed")]
+        [TestCase("await Task.Yield(); return true;", "synchronously")]
+        public void UnusableUntilIsRefusedBeforePlayMode(string until, string reason)
+        {
+            Assert.That(EditorApplication.isPlaying, Is.False, "this fixture only covers edit mode");
+            var error = Assert.Throws<McpToolException>(
+                () => PlayModeControl.Control(ToolArgs.Of(("action", "step"), ("until", until))));
+            Assert.That(error.Message, Does.Contain(reason));
+        }
+
+        [Test]
+        public void UntilWithSecondsIsRefused()
+        {
+            var error = Assert.Throws<McpToolException>(() => PlayModeControl.Control(
+                ToolArgs.Of(("action", "step"), ("until", "true"), ("seconds", 1.0))));
+            Assert.That(error.Message, Does.Contain("seconds"));
+        }
+
+        /// <summary>
         /// A step and the look that always follows it, in one call.
         /// </summary>
         /// <remarks>
