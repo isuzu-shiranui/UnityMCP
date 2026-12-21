@@ -99,7 +99,7 @@ The name must match exactly. The extension stays bound to the first project it c
 
 The bundle carries the Windows, macOS (Apple Silicon and Intel) and Linux executables. It needs no other runtime. The manifest declares `win32`, `darwin` and `linux` as supported platforms. Three points are worth knowing.
 
-- The bundle is self-signed. Claude Desktop logs a warning about an unsigned extension when it installs. The extension works regardless.
+- The bundle is unsigned. Claude Desktop logs a warning about an unsigned extension when it installs. The extension works regardless. The self-signed bundles up to 4.4.2 fail at preview in current Claude Desktop with "Invalid comment length".
 - Cowork cannot use local extensions.
 - The Microsoft Store build of Claude Desktop has a known issue where the .mcpb preview closes. If that happens, extract the .mcpb as a zip and point Settings > Extensions > Advanced settings > Install Unpacked Extension at the folder.
 

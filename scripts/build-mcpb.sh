@@ -46,11 +46,16 @@ OUT=$(cd "$OUT_DIR" && pwd)/isuzu-unity-cli.mcpb
 rm -f "$OUT"
 $MCPB pack "$STAGE" "$OUT"
 
-# --self-signed keeps its certificate inside the mcpb package's own install directory, so a
-# fresh npx cache (every CI run) mints a new one and nothing lands next to the bundle. Claude
-# Desktop installs the bundle signed or not, and logs "Installing unsigned extension" for an
-# unsigned one. `mcpb verify` and `mcpb info` report a self-signed bundle as "Not signed"
-# because they check the certificate against the OS trust store, so neither is run here.
-$MCPB sign --self-signed "$OUT"
+# Left unsigned. `mcpb sign` appends its signature after the zip's end record without setting
+# the record's comment length to cover it, and Claude Desktop refuses such a file at preview
+# ("Invalid comment length"). It installs an unsigned bundle, and a self-signed certificate is
+# trusted by nothing: `mcpb verify` itself reports such a bundle as not signed.
+python3 - "$OUT" <<'EOF'
+import sys
+data = open(sys.argv[1], "rb").read()
+end = data.rfind(b"PK\x05\x06")
+if end < 0 or end + 22 + int.from_bytes(data[end + 20:end + 22], "little") != len(data):
+    sys.exit(f"{sys.argv[1]}: bytes follow the zip's end record, which Claude Desktop refuses")
+EOF
 
 ls -la "$OUT"

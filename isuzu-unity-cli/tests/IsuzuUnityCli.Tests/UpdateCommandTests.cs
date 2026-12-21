@@ -357,6 +357,24 @@ public sealed class UpdateCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOlderClaudeDesktopExtensionIsNamedWithTheBundleToReplaceIt()
+    {
+        var (quiet, before) = Context(WingetLink);
+        Assert.Equal(0, await Program.Run(["update"], quiet));
+        Assert.DoesNotContain("Claude Desktop", before.ToString());
+
+        var extension = DesktopExtension.Directory()!;
+        Assert.StartsWith(home.Root, extension);
+        Directory.CreateDirectory(extension);
+        File.WriteAllText(Path.Combine(extension, "manifest.json"), """{"name":"isuzu-unity-cli","version":"4.4.2"}""");
+        var (context, output) = Context(WingetLink);
+
+        Assert.Equal(0, await Program.Run(["update"], context));
+        Assert.Contains("4.4.2 is installed", output.ToString());
+        Assert.Contains(DesktopExtension.DownloadUrl("v99.0.0"), output.ToString());
+    }
+
+    [Fact]
     public async Task ReleaseIsRefusedForACopyWingetInstalledBeforeAnyProjectIsTouched()
     {
         var (context, _) = Context(WingetLink, Project("Game", "0.0.1"));

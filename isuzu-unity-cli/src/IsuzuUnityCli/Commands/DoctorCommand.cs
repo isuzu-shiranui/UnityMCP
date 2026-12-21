@@ -61,6 +61,7 @@ public static class DoctorCommand
         context.Out.WriteLine();
         context.Out.WriteLine("Skills");
         ReportSkills(agents, fix, context);
+        ReportDesktopExtension(context);
 
         context.Out.WriteLine();
         context.Out.WriteLine("MCP entries");
@@ -523,6 +524,27 @@ public static class DoctorCommand
             {
                 yield return ["projects", pair.Key, "mcpServers", legacy];
             }
+        }
+    }
+
+    private static void ReportDesktopExtension(CommandContext context)
+    {
+        var version = DesktopExtension.InstalledVersion();
+
+        if (version is null)
+        {
+            return;
+        }
+
+        var current = Program.Version();
+        context.Out.WriteLine();
+        context.Out.WriteLine("Claude Desktop extension");
+        context.Out.WriteLine($"  [installed] {version}: {DesktopExtension.Directory()}");
+
+        if (ReleaseCheck.IsNewer("v" + current, version))
+        {
+            context.Out.WriteLine($"    older than this CLI, and nothing updates it. Download {DesktopExtension.DownloadUrl("v" + current)}");
+            context.Out.WriteLine("    and open it to replace it; the project name you entered is kept.");
         }
     }
 

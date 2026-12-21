@@ -99,7 +99,7 @@ Per-client configuration, the Claude Desktop extension bundle and the stdio brid
 isuzu-unity-cli update
 ```
 
-It brings the CLI, the package in every open Editor and the agents' skill to the newest release together. If you installed the CLI with winget or as a dotnet tool, update it with that tool first, then run `update`. Notes for each version are in [Updating](docs/en/updating.md).
+It brings the CLI, the package in every open Editor and the agents' skill to the newest release together. If you installed the CLI with winget or as a dotnet tool, update it with that tool first, then run `update`. Nothing updates the Claude Desktop extension: when an older one is installed, `update` names the new `isuzu-unity-cli.mcpb` to download, and opening it replaces the old one. Notes for each version are in [Updating](docs/en/updating.md).
 
 ## First commands
 

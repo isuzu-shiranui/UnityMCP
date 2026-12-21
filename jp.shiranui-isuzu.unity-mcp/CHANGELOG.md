@@ -5,6 +5,7 @@
 ## [4.5.0] - 2026-12-21
 
 ### Added
+- `update` and `doctor` find an installed Claude Desktop extension and, when it is older, name the release's `isuzu-unity-cli.mcpb` to replace it with. Nothing else updates the CLI inside the extension.
 - `execute_code` supports top-level await, `await foreach`, `await using`, and per-execution `McpSnippet.Token`, `NextFrame()`, `Frames(n)` and `Until(condition, timeoutSeconds)` helpers. Frame waits count Editor updates; they do not guarantee rendering convergence.
 - `execute_code` takes `args`, read inside the snippet as `args["name"]`, so a snippet run again with other values stays the same text and is compiled once. The CLI passes them as `--args.<name> <value>`, and `call execute_code --file -` reads the snippet from standard input.
 - A compile error in a snippet carries a hint where the compiler knows more than its message: the signatures of members with a close name, the one type a missing name can mean, the text of an `[Obsolete]` attribute, and, for a private or internal member, the reflection call that reaches it. Snippets are compiled against public metadata, so such a member reads as missing rather than inaccessible.
@@ -32,6 +33,7 @@
 - A group filter on the MCP URL keeps `job_wait` and `job_cancel` in the list beside `job_status`.
 
 ### Fixed
+- The Claude Desktop extension `isuzu-unity-cli.mcpb` could not be installed: Claude Desktop refused it at preview with "Invalid comment length". `mcpb sign` appended the self-signature after the zip's end record without counting it in the record. The bundle is now unsigned, which Claude Desktop installs, and the release checks that nothing follows the end record.
 - A snippet that changed an object with `Undo.RecordObject` and then saved its scene left the scene unsaved. Unity writes a recorded change a few Editor updates after the snippet returns, and writing it marks the scene dirty again, after the snippet had read `isDirty` as false. Recorded changes are now written before a scene the snippet saves.
 - A change recorded after the snippet saved its scene left the scene looking saved. It is now marked dirty, and the reply names the scene in `unsavedScenes`.
 - `editor_dialog_press` could report a dialog pressed while it stayed open. The press now goes to the dialog as the notification its button sends, which does not need the dialog to be the active window, and the tool waits for the dialog to close; when it does not, the call fails with `dialog_still_open`.

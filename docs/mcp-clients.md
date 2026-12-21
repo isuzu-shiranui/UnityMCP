@@ -99,7 +99,7 @@ Player Settings の Product Name でも通ります。名前は `isuzu-unity-cli
 
 バンドルには Windows・macOS(Apple Silicon と Intel)・Linux のバイナリが入っています。追加のランタイムは不要です。マニフェストが宣言している対応プラットフォームも `win32` / `darwin` / `linux` の 3 つです。次の点に注意してください。
 
-- バンドルは自己署名です。Claude Desktop は導入時に、未署名の拡張機能である旨の警告をログに書きます。動作には影響しません。
+- バンドルは署名していません。Claude Desktop は導入時に、未署名の拡張機能である旨の警告をログに書きます。動作には影響しません。4.4.2 までの自己署名のバンドルは、いまの Claude Desktop ではプレビューで「Invalid comment length」と出て入りません。
 - Cowork はローカルの拡張機能を使えません。
 - Microsoft Store 版の Claude Desktop には既知の問題があります。.mcpb を開いたときのプレビューが閉じてしまいます。その場合は .mcpb を zip として展開してください。展開したフォルダーを Settings > Extensions > Advanced settings > Install Unpacked Extension で指定します。
 

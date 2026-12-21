@@ -97,7 +97,7 @@ Claude Code と Codex は、スキルを読んで CLI で Editor を操作する
 isuzu-unity-cli update
 ```
 
-CLI、開いている Editor のパッケージ、エージェント用のスキルを、まとめて最新のリリースに揃えます。winget や `dotnet tool` で入れた CLI は、それぞれの更新コマンドで上げてから `update` を実行してください。バージョンごとの注意は [更新の手順](docs/updating.md) にあります。
+CLI、開いている Editor のパッケージ、エージェント用のスキルを、まとめて最新のリリースに揃えます。winget や `dotnet tool` で入れた CLI は、それぞれの更新コマンドで上げてから `update` を実行してください。Claude Desktop の拡張機能は自動では更新されません。古いものが入っていると `update` がダウンロード先を示すので、新しい `isuzu-unity-cli.mcpb` を開いて入れ直してください。バージョンごとの注意は [更新の手順](docs/updating.md) にあります。
 
 ## 最初のコマンド
 
