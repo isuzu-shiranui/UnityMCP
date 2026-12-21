@@ -1,6 +1,6 @@
 # execute_code の async とフレーム待ち
 
-`execute_code` の断片では `await` を使えます。ローカル変数は待機の前後で保持されます。
+`execute_code` のスニペットでは `await` を使えます。ローカル変数は待機の前後で保持されます。
 
 ```csharp
 var camera = Camera.main;
@@ -18,7 +18,7 @@ await McpSnippet.Until(() => !EditorApplication.isCompiling, 30);
 return "ready";
 ```
 
-`McpSnippet.Token` と収集したログは実行ごとに分かれます。複数の断片が同時に待機していても、Until の条件と await の続きでは呼び出し元のトークンを使います。`ConfigureAwait(false)` を使わないでください。Unity の API はメインスレッドで呼ぶ必要があります。
+`McpSnippet.Token` と収集したログは実行ごとに分かれます。複数のスニペットが同時に待機していても、Until の条件と await の続きでは呼び出し元のトークンを使います。`ConfigureAwait(false)` を使わないでください。Unity の API はメインスレッドで呼ぶ必要があります。
 
 処理が同期の待ち時間（既定 3 秒、`syncWaitMs`）を超えると job id を返します。CLI は既定で job の終了まで最大 120 秒待ちます。`--wait-timeout` で時間を変えられ、`--no-wait` で job id を受け取れます。
 
@@ -27,12 +27,12 @@ return "ready";
 | outcome | 意味 |
 |---|---|
 | `cancelled_before_start` | 開始前に取り消しました。副作用は発生しません。 |
-| `cancel_requested` | async の断片のトークンに取り消しを要求しました。ヘルパーの待ちは `OperationCanceledException` で終わります。 |
+| `cancel_requested` | async のスニペットのトークンに取り消しを要求しました。ヘルパーの待ちは `OperationCanceledException` で終わります。 |
 | `already_started` | 同期の処理が実行中で、取り消せません。 |
 | `already_finished` | 既に終了しています。 |
 
-`cancel_requested` は断片の停止を保証しません。断片が例外を捕まえれば続きは動き、finally も動きます。応答の `cancelled` が true になるのは `cancelled_before_start` の場合だけです。
+`cancel_requested` はスニペットの停止を保証しません。スニペットが例外を捕まえれば続きは動き、finally も動きます。応答の `cancelled` が true になるのは `cancelled_before_start` の場合だけです。
 
-ドメインのリロードとサーバー停止は待機中の断片を `execution_interrupted` で失敗にします。実行は既に始まっているため、CLI は元の呼び出しを再送しません。job の待機中にサーバーとの接続が失われた場合も待ちを終了します。副作用がどこまで発生したかを確認してから再実行してください。
+ドメインのリロードとサーバー停止は待機中のスニペットを `execution_interrupted` で失敗にします。実行は既に始まっているため、CLI は元の呼び出しを再送しません。job の待機中にサーバーとの接続が失われた場合も待ちを終了します。副作用がどこまで発生したかを確認してから再実行してください。
 
-ラムダ、匿名メソッド、ローカル関数の内部だけに await がある断片は同期の包み方を使います。それらの結果を待ちたい場合は断片本体で await してください。`await foreach` と `await using` も使えます。`render_capture_ab` の `change_code` と `restore_code` は同期で完了する必要があります。
+ラムダ、匿名メソッド、ローカル関数の内部だけに await があるスニペットは同期の包み方を使います。それらの結果を待ちたい場合はスニペット本体で await してください。`await foreach` と `await using` も使えます。`render_capture_ab` の `change_code` と `restore_code` は同期で完了する必要があります。

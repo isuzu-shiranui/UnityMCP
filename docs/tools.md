@@ -206,6 +206,6 @@ Recorder は Timeline のトラックとして扱います。フレームレー�
 - `gameobject_set_transform` は RectTransform も動かしますが、書き込むのは `localPosition` です。そのため `m_AnchoredPosition` の値は 1 回分遅れて追いつきます。書き込んだ直後に `inspect_read` で読み直すと、実際には動いているのに古い値が返ります。読み直して確かめるなら `reflect_read` を使うか、1 コール置いてください。
 - `execute_code` のコードはメソッドの本体に置かれるので、using ディレクティブを書くとコンパイルエラーになります。`System`、`System.Collections`、`System.Collections.Generic`、`System.Linq`、`System.Threading.Tasks`、`UnityEngine`、`UnityEditor`、`UnityEngine.SceneManagement`、`UnityEditor.SceneManagement` は最初から取り込まれています。`Object` は `UnityEngine.Object` を指します。それ以外の型は `UnityEngine.Rendering.Volume` のように完全な形で書いてください。
 - `execute_code` は Undo の対象になりません。オーサリングは専用ツールを使ってください。
-- `execute_code` では断片本体で await を使えます。`McpSnippet.NextFrame()`、`Frames(n)`、`Until(condition, timeoutSeconds)` と取り消しの仕様は [async とフレーム待ち](async-snippets.md) を参照してください。
+- `execute_code` ではスニペット本体で await を使えます。`McpSnippet.NextFrame()`、`Frames(n)`、`Until(condition, timeoutSeconds)` と取り消しの仕様は [async とフレーム待ち](async-snippets.md) を参照してください。
 - オブジェクト型の引数は、厳密な JSON のオブジェクトを文字列にしたものも受け付けます。`{x, y, z}` と書かれたベクトルの引数は、カンマ区切りの数値（`"1,2,3"`）と 2〜4 個の数値の配列も受け付け、順に x / y / z / w に入れます。それ以外の文字列は推測せずに断ります。
 - 先頭が `/` でないパスがシーンのルートから解決できないときは、非アクティブなものを含めて名前が完全に一致するオブジェクトを探します。1 つならそれを使い、複数あればパスを 10 件まで並べて断ります。
