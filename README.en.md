@@ -129,7 +129,7 @@ Arguments and caveats for each tool are under [Rendering and shaders](docs/en/to
 
 ## Tools
 
-The [tool reference](docs/en/tools.md) lists 109 tools. That count includes the conditional ones that appear only when the Timeline, Recorder or Test Framework packages are present.
+The [tool reference](docs/en/tools.md) lists 111 tools. That count includes the conditional ones that appear only when the Timeline, Recorder or Test Framework packages are present.
 
 There are tools for diagnostics (console, `Editor.log`, compile status, tests, scene hierarchy, asset reads), authoring (create and change GameObjects, components, assets, scenes, prefabs and Animator Controllers), rendering, Timeline and Recorder, builds, running a C# snippet, and synthesizing Editor input. An authoring call collapses into a single undo step.
 
@@ -145,7 +145,7 @@ All of these were measured on 2026-12-18, on the same machine and the same day. 
 |---|---|---|
 | CLI startup (`isuzu-unity-cli --version`) | p50 14.8 ms | Does not connect to the Editor |
 | MCP `tools/list` (connection kept open) | p50 0.51 ms | Against the Editor described below |
-| Every tool definition (112 tools) | 31,994 tokens (about 32,000) | Without `?group=` filtering |
+| Every tool definition `tools/list` returned (112) | 31,994 tokens (about 32,000) | Without `?group=` filtering |
 | Tool names only (`isuzu-unity-cli tools` with no arguments) | 357 tokens | |
 
 Conditions:

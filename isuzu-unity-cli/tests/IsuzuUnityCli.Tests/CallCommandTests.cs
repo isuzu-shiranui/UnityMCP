@@ -162,7 +162,10 @@ public sealed class CallCommandTests
                 ["status"] = "success",
                 ["result"] = new System.Text.Json.Nodes.JsonObject
                 {
-                    ["id"] = "j1", ["status"] = "failed", ["errorCode"] = "execution_interrupted", ["error"] = reason,
+                    ["id"] = "j1",
+                    ["status"] = "failed",
+                    ["errorCode"] = "execution_interrupted",
+                    ["error"] = reason,
                 },
             }.ToJsonString()));
         var (context, _, error) = Context(server);

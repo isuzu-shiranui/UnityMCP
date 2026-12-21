@@ -127,7 +127,7 @@ Editor が複数起動しているときは `--project <name>` で選びます�
 
 ## ツール
 
-[ツール一覧](docs/tools.md) には 109 件のツールがあります。この数には、Timeline / Recorder / Test Framework のパッケージがあるときだけ現れる条件付きのツールを含みます。
+[ツール一覧](docs/tools.md) には 111 件のツールがあります。この数には、Timeline / Recorder / Test Framework のパッケージがあるときだけ現れる条件付きのツールを含みます。
 
 診断（コンソール、`Editor.log`、コンパイル状態、テスト、シーンヒエラルキー、アセットの読み取り）、オーサリング（GameObject・コンポーネント・アセット・シーン・Prefab・Animator Controller の作成と変更）、描画、Timeline / Recorder、ビルド、C# スニペットの実行、Editor への入力シミュレーションがあります。オーサリングのツールは、コール 1 回が Undo 1 操作にまとまります。
 
@@ -143,7 +143,7 @@ Timeline のツールは `com.unity.timeline` があるときだけ、Recorder �
 |---|---|---|
 | CLI の起動（`isuzu-unity-cli --version`） | p50 14.8 ms | Editor には接続しません |
 | MCP の `tools/list`（接続を維持した状態） | p50 0.51 ms | 下記の条件の Editor に対して計測 |
-| 全ツールの定義（112 件） | 31,994 トークン（約 32,000） | `?group=` で絞り込まない場合 |
+| `tools/list` が返した全ツールの定義（112 件） | 31,994 トークン（約 32,000） | `?group=` で絞り込まない場合 |
 | ツール名だけの一覧（引数なしの `isuzu-unity-cli tools`） | 357 トークン | |
 
 測定条件:
