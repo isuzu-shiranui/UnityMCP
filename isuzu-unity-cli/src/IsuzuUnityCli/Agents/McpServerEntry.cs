@@ -121,13 +121,9 @@ public static class McpServerEntry
 
     public static JsonObject Stdio(string executablePath, string projectName, string? groups = null)
     {
-        var args = new JsonArray("mcp-stdio", "--project", projectName);
-
-        if (!string.IsNullOrEmpty(groups))
-        {
-            args.Add("--group");
-            args.Add(groups);
-        }
+        var args = string.IsNullOrEmpty(groups)
+            ? new JsonArray("mcp-stdio", "--project", projectName)
+            : new JsonArray("mcp-stdio", "--project", projectName, "--group", groups);
 
         return new JsonObject
         {
