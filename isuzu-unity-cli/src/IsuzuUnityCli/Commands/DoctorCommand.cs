@@ -526,6 +526,33 @@ public static class DoctorCommand
         }
     }
 
+    /// <summary>
+    /// Rewrites every installed skill that differs from the copy in this executable and says which.
+    /// Silent when none does.
+    /// </summary>
+    public static void RefreshStaleSkills(CommandContext context)
+    {
+        foreach (var directory in AgentCatalog.All()
+                     .Where(agent => agent.SkillsDirectory is not null)
+                     .Select(agent => agent.SkillsDirectory!)
+                     .Distinct(StringComparer.Ordinal))
+        {
+            if (!SkillInstaller.IsInstalled(directory) || !SkillInstaller.IsStale(directory))
+            {
+                continue;
+            }
+
+            try
+            {
+                context.Out.WriteLine($"  skill updated: {SkillInstaller.Install(directory)}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                context.Out.WriteLine($"  skill left stale: {SkillInstaller.DirectoryFor(directory)} ({e.Message})");
+            }
+        }
+    }
+
     private static void ReportSkills(IReadOnlyList<AgentTarget> agents, bool fix, CommandContext context)
     {
         var directories = agents

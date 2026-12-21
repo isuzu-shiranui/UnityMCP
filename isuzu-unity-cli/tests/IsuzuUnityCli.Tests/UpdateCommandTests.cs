@@ -1,8 +1,10 @@
 using System.Globalization;
 
+using IsuzuUnityCli.Agents;
 using IsuzuUnityCli.Commands;
 using IsuzuUnityCli.Discovery;
 using IsuzuUnityCli.Housekeeping;
+using IsuzuUnityCli.Tests.Fakes;
 using Xunit;
 
 namespace IsuzuUnityCli.Tests;
@@ -257,8 +259,11 @@ public sealed class ReleaseNoticeTests : IDisposable
 /// The release is read from a fresh cache, and a copy the install script manages is handed an
 /// upgrade that only answers, so no test downloads an installer or replaces an executable.
 /// </remarks>
+[Collection("environment")]
 public sealed class UpdateCommandTests : IDisposable
 {
+    private readonly TempHome home = new();
+
     private static readonly string WingetLink =
         Path.Combine(Path.GetTempPath(), "Microsoft", "WinGet", "Links", "isuzu-unity-cli.exe");
 
@@ -274,6 +279,8 @@ public sealed class UpdateCommandTests : IDisposable
 
     public void Dispose()
     {
+        home.Dispose();
+
         try
         {
             Directory.Delete(root, recursive: true);
@@ -328,6 +335,25 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Equal(Program.Version(), Dependency("Behind"));
         Assert.Equal("98.0.0", Dependency("Ahead"));
         Assert.Contains("'isuzu-unity-cli update' again", output.ToString());
+    }
+
+    [Fact]
+    public async Task ASkillLeftFromTheOldCliIsRewrittenWhenWingetReplacedTheCli()
+    {
+        var directories = AgentCatalog.All()
+            .Where(agent => agent.SkillsDirectory is not null)
+            .Select(agent => agent.SkillsDirectory!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var installed = directories[0];
+        SkillInstaller.Install(installed);
+        File.WriteAllText(SkillInstaller.FileFor(installed), "the previous release's skill");
+        var (context, output) = Context(WingetLink);
+
+        Assert.Equal(0, await Program.Run(["update"], context));
+        Assert.False(SkillInstaller.IsStale(installed));
+        Assert.Contains("skill updated", output.ToString());
+        Assert.All(directories.Skip(1), directory => Assert.False(SkillInstaller.IsInstalled(directory)));
     }
 
     [Fact]

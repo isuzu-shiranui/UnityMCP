@@ -65,6 +65,14 @@ irm https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.ps1 |
 curl -fsSL https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.sh | sh
 ```
 
+**Windows (winget)**
+
+```powershell
+winget install --id IsuzuShiranui.IsuzuUnityCli
+```
+
+A new release reaches winget after its manifest passes review in winget-pkgs, so right after a release winget may still install the previous version.
+
 **By hand (Windows / macOS / Linux)**: download the binary for your OS (`win-x64`, `osx-arm64`, `osx-x64` or `linux-x64`) from [GitHub Releases](https://github.com/isuzu-shiranui/UnityMCP/releases) and verify it against the `SHA256SUMS` in the same release.
 
 With the .NET 10 SDK installed, `dotnet tool install -g IsuzuUnityCli` works too.
@@ -84,6 +92,14 @@ Claude Code and Codex read the skill and drive the Editor through the CLI, so yo
 `--agent` accepts `claude-code`, `claude-desktop`, `codex`, `cursor`, `gemini` or `vscode`. Claude Code files the server under the Unity project's path, so start Claude Code in the Unity project folder. Preferences > Unity MCP in the Editor can register a client as well.
 
 Per-client configuration, the Claude Desktop extension bundle and the stdio bridge are in [Connecting MCP clients](docs/en/mcp-clients.md).
+
+### Updating
+
+```bash
+isuzu-unity-cli update
+```
+
+It brings the CLI, the package in every open Editor and the agents' skill to the newest release together. If you installed the CLI with winget or as a dotnet tool, update it with that tool first, then run `update`. Notes for each version are in [Updating](docs/en/updating.md).
 
 ## First commands
 
@@ -186,6 +202,7 @@ You can also add a tool from a JSON file without writing C#. See [Defined tools]
 - [Security](docs/en/security.md)
 - [Code signing policy](docs/en/code-signing-policy.md): how the Windows binary is signed, team roles, privacy
 - [Updating](docs/en/updating.md): what to run for each version you might be on
+- [Comparison with Unity's official tools](docs/en/benchmark.md): tokens, time and completions when Codex and Claude Code do the same tasks
 - [Migrating from v3](docs/en/migration-v3.md)
 - [CHANGELOG](jp.shiranui-isuzu.unity-mcp/CHANGELOG.md)
 

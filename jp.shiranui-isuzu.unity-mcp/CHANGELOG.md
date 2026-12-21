@@ -33,6 +33,7 @@
 - A snippet that changed an object with `Undo.RecordObject` and then saved its scene left the scene unsaved. Unity writes a recorded change a few Editor updates after the snippet returns, and writing it marks the scene dirty again, after the snippet had read `isDirty` as false. Recorded changes are now written before a scene the snippet saves.
 - A change recorded after the snippet saved its scene left the scene looking saved. It is now marked dirty, and the reply names the scene in `unsavedScenes`.
 - `editor_dialog_press` could report a dialog pressed while it stayed open. The press now goes to the dialog as the notification its button sends, which does not need the dialog to be the active window, and the tool waits for the dialog to close; when it does not, the call fails with `dialog_still_open`.
+- `update` rewrites an agent skill left from an older CLI when winget or dotnet tool replaced the CLI. Only an update that installed the CLI itself did so before.
 - `System.Reflection` is imported in a snippet, so the reflection call a compile error suggests for a private member compiles as written.
 
 ## [4.4.2] - 2026-09-17

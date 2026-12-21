@@ -63,6 +63,14 @@ irm https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.ps1 |
 curl -fsSL https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.sh | sh
 ```
 
+**Windows（winget）**
+
+```powershell
+winget install --id IsuzuShiranui.IsuzuUnityCli
+```
+
+winget には、新しいリリースが winget-pkgs の審査を通ってから届きます。リリースの直後は 1 つ前のバージョンが入ることがあります。
+
 **手動（Windows / macOS / Linux）**: [GitHub Releases](https://github.com/isuzu-shiranui/UnityMCP/releases) から OS に合ったバイナリ（`win-x64` / `osx-arm64` / `osx-x64` / `linux-x64`）を直接ダウンロードし、同じリリースの `SHA256SUMS` で検証します。
 
 .NET 10 SDK があれば `dotnet tool install -g IsuzuUnityCli` でも入ります。
@@ -82,6 +90,14 @@ Claude Code と Codex は、スキルを読んで CLI で Editor を操作する
 `--agent` は `claude-code` / `claude-desktop` / `codex` / `cursor` / `gemini` / `vscode` から選べます。Claude Code はサーバーを Unity プロジェクトのパスの下に登録するので、Claude Code を Unity プロジェクトのフォルダーで起動してください。Editor の Preferences > Unity MCP ページからも登録できます。
 
 クライアントごとの設定、Claude Desktop 向けの拡張機能バンドルと stdio ブリッジは [MCP クライアントの接続](docs/mcp-clients.md) にあります。
+
+### 更新
+
+```bash
+isuzu-unity-cli update
+```
+
+CLI、開いている Editor のパッケージ、エージェント用のスキルを、まとめて最新のリリースに揃えます。winget や `dotnet tool` で入れた CLI は、それぞれの更新コマンドで上げてから `update` を実行してください。バージョンごとの注意は [更新の手順](docs/updating.md) にあります。
 
 ## 最初のコマンド
 
@@ -184,6 +200,7 @@ C# を書かずに、JSON ファイルでツールを追加することもでき
 - [セキュリティ](docs/security.md)
 - [コード署名ポリシー](docs/code-signing-policy.md)：Windows バージョンの署名、担当者、プライバシー
 - [更新の手順](docs/updating.md): バージョンごとの上げ方と、途中のバージョンで変わったもの
+- [Unity 公式との比較](docs/benchmark.md): 同じ作業を Codex と Claude Code に解かせたときのトークン・時間・完了数
 - [v3 からの移行](docs/migration-v3.md)
 - [CHANGELOG](jp.shiranui-isuzu.unity-mcp/CHANGELOG.md)
 

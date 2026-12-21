@@ -125,6 +125,13 @@ public static class UpdateCommand
         context.Out.WriteLine();
         context.Out.WriteLine("CLI");
 
+        // A CLI that winget or dotnet tool replaced has not rewritten the agents' skills: only the
+        // installer path below runs the new binary's doctor --fix. This binary is that new one.
+        if (!parsed.HasFlag("dry-run"))
+        {
+            DoctorCommand.RefreshStaleSkills(context);
+        }
+
         if (!moves)
         {
             context.Out.WriteLine($"  already {current}.");
