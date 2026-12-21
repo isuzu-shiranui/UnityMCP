@@ -75,6 +75,7 @@ namespace UnityMCP.Editor.Handlers
             "System.Collections",
             "System.Collections.Generic",
             "System.Linq",
+            "System.Reflection",
             "System.Threading.Tasks",
             "UnityEngine",
             "UnityEditor",

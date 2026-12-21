@@ -21,6 +21,7 @@ namespace UnityMCP.Editor.Tests
     {
         private const string Probe = "UnityMCP.Editor.Tests.AsyncSnippetProbe";
         private const int FrameBudget = 300;
+        private const double MinimumWaitSeconds = 5;
         private McpHttpServer server;
         private McpHttpServer originalServer;
 
@@ -53,9 +54,12 @@ namespace UnityMCP.Editor.Tests
             return ((DeferredToolResult)result).Item;
         }
 
+        // A batch-mode Editor can run the whole frame budget in less time than a snippet's Task.Delay,
+        // so the wait also lasts a minimum of wall-clock time.
         private static IEnumerator WaitFor(Func<bool> ready)
         {
-            for (var frame = 0; frame < FrameBudget && !ready(); frame++)
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (var frame = 0; (frame < FrameBudget || clock.Elapsed.TotalSeconds < MinimumWaitSeconds) && !ready(); frame++)
             {
                 yield return null;
             }

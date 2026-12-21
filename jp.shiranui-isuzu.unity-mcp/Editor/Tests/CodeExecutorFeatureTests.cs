@@ -69,6 +69,20 @@ namespace UnityMCP.Editor.Tests
             Assert.That(error, Does.Contain($"typeof({Probe}Base).GetField(\"hidden\", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(derived)"));
         }
 
+        [TestCase("return {0}.PrivateValue;", "", 20)]
+        [TestCase("return {0}.PrivateMethod(7);", "", 7)]
+        [TestCase("var derived = new {0}Derived(); return derived.hidden;", "var derived = new {0}Derived(); ", 5)]
+        public void HintedReflectionCallRunsAsWritten(string broken, string setup, int expected)
+        {
+            var error = (string)Run(string.Format(broken, Probe))["error"];
+            var hint = error.Substring(error.IndexOf("Hint: ", StringComparison.Ordinal) + "Hint: ".Length).Trim();
+            if (hint.Contains("new object[]"))
+                hint = hint.Replace("new object[] { ... }", "new object[] { 7 }");
+            var result = Run(string.Format(setup, Probe) + "return " + hint + ";");
+            Assert.That(result["error"], Is.Null, hint + "\n" + result);
+            Assert.That((int)result["returnValue"], Is.EqualTo(expected));
+        }
+
         [Test]
         public void CompletedVoidAsyncTaskHasNoSerializedImplementationValue()
         {
