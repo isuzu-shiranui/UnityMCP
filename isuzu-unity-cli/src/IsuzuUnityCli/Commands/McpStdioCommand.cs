@@ -19,7 +19,9 @@ public static class McpStdioCommand
                 ? context.ResolveInstance(parsed, exactOnly: true)
                 : context.RefreshInstance(selected, InstanceResolver.SwitchByRestart),
             parsed.Option("project"),
-            groups: parsed.Option("group"));
+            groups: parsed.Option("group"),
+            exclude: parsed.Option("exclude"),
+            readOnly: parsed.HasFlag("read-only"));
 
         return await bridge.RunAsync(context.Cancellation);
     }

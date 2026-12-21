@@ -10,7 +10,7 @@ namespace IsuzuUnityCli.Cli;
 /// </summary>
 public static class ToolArguments
 {
-    public static JsonObject Build(string tool, ParsedArgs parsed, Func<string, string>? readFile = null)
+    public static JsonObject Build(string tool, ParsedArgs parsed, Func<string, string>? readFile = null, Func<string>? readStdin = null)
     {
         readFile ??= path => File.ReadAllText(path, Encoding.UTF8);
         var args = new JsonObject();
@@ -83,7 +83,8 @@ public static class ToolArguments
 
             try
             {
-                source = readFile(file);
+                // '-' is standard input, so a heredoc can pass a snippet without a temporary file.
+                source = file == "-" ? (readStdin ?? Console.In.ReadToEnd)() : readFile(file);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {

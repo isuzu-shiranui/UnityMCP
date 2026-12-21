@@ -97,9 +97,9 @@ Player Settings の Product Name でも通ります。名前は `isuzu-unity-cli
 
 バンドルには CLI 本体が入っているため、新しいリリースが出ても自動では更新されません。Claude Desktop 側にも通知は出ません。新しい `isuzu-unity-cli.mcpb` をダウンロードし、上書きで導入してください。入力したプロジェクト名はそのまま残ります。
 
-バンドルには Windows・macOS(Apple Silicon と Intel)・Linux の実行ファイルが入っています。追加のランタイムは不要です。マニフェストが宣言している対応プラットフォームも `win32` / `darwin` / `linux` の 3 つです。次の点に注意してください。
+バンドルには Windows・macOS(Apple Silicon と Intel)・Linux のバイナリが入っています。追加のランタイムは不要です。マニフェストが宣言している対応プラットフォームも `win32` / `darwin` / `linux` の 3 つです。次の点に注意してください。
 
-- バンドルは自己署名です。Claude Desktop は導入時に、未署名の拡張機能である旨の警告をログに書きます。動作には影響しません。
+- バンドルは署名していません。Claude Desktop は導入時に、未署名の拡張機能である旨の警告をログに書きます。動作には影響しません。4.4.2 までの自己署名のバンドルは、いまの Claude Desktop ではプレビューで「Invalid comment length」と出て入りません。
 - Cowork はローカルの拡張機能を使えません。
 - Microsoft Store 版の Claude Desktop には既知の問題があります。.mcpb を開いたときのプレビューが閉じてしまいます。その場合は .mcpb を zip として展開してください。展開したフォルダーを Settings > Extensions > Advanced settings > Install Unpacked Extension で指定します。
 
@@ -128,7 +128,7 @@ codex mcp add isuzu-unity -- isuzu-unity-cli mcp-stdio --project <プロジェ�
 
 Codex は Streamable HTTP にも直接つなげます。`isuzu-unity-cli setup --mcp --agent codex` で上の Codex の設定を書き込む方法でも構いません。
 
-通常のチャットからローカルの Editor を使う経路もあります。公式にサポートされているのは、OpenAI の [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) です。[openai/tunnel-client](https://github.com/openai/tunnel-client) を `--mcp-command` で stdio ブリッジに向けて起動します。stdio ブリッジのコマンドは `isuzu-unity-cli mcp-stdio --project <プロジェクト名>` です。
+通常のチャットからローカルの Editor を使うルートもあります。公式にサポートされているのは、OpenAI の [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) です。[openai/tunnel-client](https://github.com/openai/tunnel-client) を `--mcp-command` で stdio ブリッジに向けて起動します。stdio ブリッジのコマンドは `isuzu-unity-cli mcp-stdio --project <プロジェクト名>` です。
 
 そのあと、OpenAI Platform 側でトンネルをワークスペースに関連付けます。ngrok や cloudflared のような第三者のトンネルもあります。認証を付けない限り、この方法で Editor のエンドポイントを公開することはお勧めしません。このエンドポイントは Unity 内で C# を実行できます。
 
@@ -140,6 +140,8 @@ Codex は Streamable HTTP にも直接つなげます。`isuzu-unity-cli setup -
 - `tools/call` は JSON をテキストの content ブロックで返します。スクリーンショットは画像の content ブロックを追加し、`structuredContent` は返しません。ツール自体のエラーは、トランスポートのエラーにはなりません。`isError` の結果として、モデルに読める形で返ります。
 - GET と DELETE は 405 を返します。`Origin` が別ドメインなら 403 を返します。
 - `tools/list_changed` は送られません。パッケージの追加・削除や定義ツールの変更で、ツールが増減することがあります。その場合はクライアントを再接続してください。
-- MCP の URL には `?group=diagnostics,authoring` のようにグループを付けられます。付けると `tools/list` がそのグループだけを返します。呼び出し自体は絞り込みの影響を受けません。
+- MCP の URL には `?group=diagnostics,authoring` のようにグループを付けられます。付けると `tools/list` がそのグループだけを返します。コール自体は絞り込みの影響を受けません。
+- `?exclude=execute_code,asset_delete` は、名前を挙げたツールを一覧から外し、コールも断ります。`*` は任意の文字列に一致するので、`exclude=execute_*,*_delete` のように書けます。`?readonly=1` は、何も変更しないツール（`readOnlyHint` が付くもの）だけを残します。グループと違い、この 2 つは `tools/call` にも効きます。別のセッションで覚えた名前をモデルが呼んでも通りません。`&` でつなげて併用できます。stdio ブリッジでは `--exclude` と `--read-only` です。
+- `exclude` と `readonly` はセキュリティの境界ではありません。同じトークンで `/tools/<name>` を直接呼べば、どのツールも動きます。モデルの手元からツールを外すためのもので、プログラムを止めるものではありません。パッケージが 4.4.2 以前だと、この 2 つは無視されて全ツールが出ます。
 - Preferences の「Tool groups」で選ぶと、生成される設定に URL ごと入ります。選んだ本数がその場に出ます。stdio ブリッジなら `isuzu-unity-cli mcp-stdio --group diagnostics` です。
-- **クライアントはツールの説明文を毎回の要求で払います。** 全ツールで約 43,000 トークン、`diagnostics` だけなら約 11,000 トークンです。
+- **クライアントはツールの説明文を毎回のリクエストで払います。** 全ツールで約 43,000 トークン、`diagnostics` だけなら約 11,000 トークンです。

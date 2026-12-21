@@ -9,17 +9,35 @@
 
 [日本語](./README.md) | [English](./README.en.md)
 
-Framework này cho phép tác nhân AI thao tác với Unity Editor. Lệnh chạy thủ công và lệnh gọi từ script đều đi qua cùng một đường xử lý.
+Chính Unity Editor là máy chủ MCP. Không có tiến trình nào khác được khởi chạy. Ứng dụng khách MCP kết nối trực tiếp đến điểm cuối Streamable HTTP do Editor cung cấp tại `http://127.0.0.1:<port>/mcp`.
 
-- Ứng dụng khách MCP kết nối trực tiếp đến điểm cuối Streamable HTTP do chính Editor cung cấp tại `http://127.0.0.1:<port>/mcp`. Không có tiến trình máy chủ MCP riêng. Dự án đã kiểm tra kết nối với Claude Code, Cursor, Codex, Gemini CLI, VS Code và Claude Desktop.
-- Công cụ dòng lệnh `isuzu-unity-cli` gọi cùng các công cụ đó. Các tệp thực thi được phát hành là mã máy, không cần Node hay môi trường chạy .NET.
-- Mỗi công cụ là một phương thức C# tĩnh có thuộc tính `[McpTool]`.
+- **Không cần cài môi trường chạy**: vì không có tiến trình máy chủ riêng, bạn không cần chuẩn bị Node, Python hay môi trường chạy .NET. Công cụ dòng lệnh `isuzu-unity-cli` cũng là tệp thực thi mã máy (chỉ khi cài bằng `dotnet tool` mới cần .NET 10 SDK).
+- **Hoạt động hoàn toàn trên máy của bạn**: phía Editor không gửi dữ liệu đo lường (telemetry) và không đi qua dịch vụ đám mây. CLI chỉ liên hệ ra bên ngoài khi `doctor` hoặc `update` kiểm tra phiên bản mới.
+- **Mọi yêu cầu đều được xác thực**: máy chủ chỉ lắng nghe trên `127.0.0.1`, và mọi yêu cầu trừ `OPTIONS` đều cần token Bearer. Không có mã của gói trong bản build ứng dụng, kể cả Development Build.
+- **MCP và CLI dùng chung một đường xử lý**: CLI gọi cùng các công cụ như ứng dụng khách MCP, qua cùng một đường xử lý. Lệnh chạy thủ công và lệnh gọi từ script cũng vậy.
+
+Dự án đã kiểm tra kết nối với Claude Code, Cursor, Codex, Gemini CLI, VS Code và Claude Desktop. Mỗi công cụ là một phương thức C# tĩnh có thuộc tính `[McpTool]`.
 
 Nếu đây là lần đầu sử dụng, hãy bắt đầu với [Bắt đầu sử dụng Unity MCP](https://unity-mcp.shiranui-isuzu.dev/vi/), hướng dẫn cài đặt có hình minh họa.
 
+## Khác biệt so với cấu hình dùng tiến trình riêng
+
+|  | Unity MCP | Cấu hình thông thường dùng tiến trình riêng |
+|---|---|---|
+| Máy chủ | Chính Editor, không có tiến trình riêng | Khởi chạy và duy trì một tiến trình máy chủ MCP riêng |
+| Xác thực | Mọi yêu cầu cần token Bearer, chỉ `127.0.0.1` | Tùy cấu hình |
+| Telemetry / đám mây | Phía Editor không có telemetry, không chuyển tiếp qua đám mây | Có ví dụ bật telemetry mặc định hoặc đi qua đám mây theo mặc định |
+| CLI | Cùng đường xử lý và cùng công cụ với MCP | Thường là bản triển khai riêng, hoặc không có |
+| Hoàn tác chỉnh sửa | Một lần gọi công cụ tạo/chỉnh sửa là một bước Undo | Khác nhau tùy công cụ |
+| Kiểm tra sau khi thay đổi | Một lần `verify`: biên dịch lại, thu thập lỗi, đọc Console (`--test` chạy cả kiểm thử) | Tự ghép các bước |
+| Chẩn đoán kết xuất | Giá trị thực tế, thống kê GPU, so sánh ảnh chụp bằng số | Chủ yếu dựa vào ảnh chụp màn hình |
+| VRChat | Kho VPM (VCC / ALCOM), không cần Git | Thường chỉ có URL Git |
+
+Cột bên phải mô tả xu hướng chung; từng bản triển khai có thể khác.
+
 ## Yêu cầu
 
-- Unity Editor 2022.3 trở lên. Bộ kiểm thử EditMode của dự án được chạy trên Unity 6000.0.35f1
+- Unity Editor 2022.3 trở lên. Bộ kiểm thử EditMode của dự án được chạy trên Unity 6000.0.35f1. Bộ kiểm thử EditMode cũng đã được xác nhận trên Unity 7 beta 7000.0.0b1 (Windows)
 - Git 2.14.0 trở lên, có trong `PATH`. Package Manager của Unity dùng Git để tải gói từ URL Git ([hướng dẫn Unity, tiếng Anh](https://docs.unity3d.com/Manual/upm-git.html)). Cài qua kho VPM bên dưới thì không cần Git
 - `com.unity.nuget.newtonsoft-json` 3.2.1. Gói này được tự động cài đặt theo quan hệ phụ thuộc
 
@@ -35,17 +53,23 @@ Với VRChat Creator Companion (VCC) hoặc ALCOM, bạn có thể thêm kho VPM
 
 Để chuyển giao diện Unity MCP sang tiếng Việt, mở Preferences > Unity MCP > Settings và chọn **Tiếng Việt** ở mục Language. Tùy chọn này áp dụng cho trang Preferences của Unity MCP; mô tả công cụ và đầu ra CLI vẫn dùng tiếng Anh.
 
-Cài CLI:
+Cài CLI. Cả Windows lẫn macOS / Linux đều được hỗ trợ chính thức; hãy chọn một trong các cách sau:
+
+**Windows (PowerShell, `install.ps1`)**
+
+```powershell
+irm https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.ps1 | iex
+```
+
+**macOS / Linux (`install.sh`)**
 
 ```bash
-# Windows
-irm https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.ps1 | iex
-
-# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/isuzu-shiranui/UnityMCP/main/install.sh | sh
 ```
 
-Bạn cũng có thể tải tệp thực thi từ GitHub Releases và đối chiếu mã băm với `SHA256SUMS`. Nếu đã cài .NET 10 SDK, bạn có thể dùng `dotnet tool install -g IsuzuUnityCli`.
+**Cài thủ công (Windows / macOS / Linux)**: tải tệp thực thi phù hợp với hệ điều hành (`win-x64`, `osx-arm64`, `osx-x64` hoặc `linux-x64`) từ [GitHub Releases](https://github.com/isuzu-shiranui/UnityMCP/releases) và đối chiếu mã băm với `SHA256SUMS` trong cùng bản phát hành.
+
+Nếu đã cài .NET 10 SDK, bạn có thể dùng `dotnet tool install -g IsuzuUnityCli`.
 
 Sau đó cài skill cho tác nhân AI và đăng ký ứng dụng khách MCP:
 
@@ -73,13 +97,48 @@ isuzu-unity-cli verify                    # biên dịch lại, thu thập lỗi
 
 Khi mở nhiều Editor, chọn dự án bằng `--project <name>`. Nếu chạy lệnh trong thư mục dự án, CLI sẽ tự chọn. Tất cả lệnh được mô tả trong [tài liệu CLI (tiếng Anh)](docs/en/cli.md).
 
+## Chẩn đoán kết xuất — bằng con số, không phải ảnh chụp màn hình
+
+Thay vì đoán từ ảnh chụp màn hình, bạn có thể tra vấn đề kết xuất bằng các giá trị mà Editor thực sự đang dùng, và bằng con số.
+
+- **Đọc giá trị thực tế**: `render_pipeline_info` trả về render pipeline đang dùng, không gian màu, Graphics API và mức chất lượng, kèm cả pipeline bị ghi đè ở mức chất lượng. `render_camera_info` trả về ma trận view, projection và GPU projection; `shader_info` trả về số pass, thuộc tính, không gian keyword và render queue; `material_read` trả về giá trị hiện tại, keyword đang bật và render queue của material. `shader_errors` thu thập lỗi biên dịch shader.
+- **Xem dữ liệu trên GPU dưới dạng thống kê**: `gpu_readback` đọc lại buffer hoặc texture và trả về `min`, `max`, `mean`, `zeroCount` cùng biểu đồ histogram. `render_capture_buffer` lưu depth, normals, motion hoặc opaque thành ảnh; với depth, công cụ còn trả về khoảng cách gần nhất và xa nhất.
+- **Xem tác động của thay đổi dưới dạng chênh lệch**: `render_compare` báo cáo khác biệt giữa hai ảnh chụp bằng số điểm ảnh thay đổi, độ chênh trung bình / lớn nhất, hình chữ nhật bao và lưới. `render_capture_ab` chụp lại sau khi ẩn đối tượng và báo cáo chênh lệch.
+- **Đo chi phí**: `render_stats` trả về số draw call, SetPass call, tam giác, đỉnh, đối tượng đổ bóng và hiệu quả gộp batch; `render_profile_frame` cho biết thời gian khung hình và cấp phát bộ nhớ được phân bổ vào đâu. `shader_batching_check` chỉ ra điều gì đang ngăn SRP Batcher.
+
+Tham số và lưu ý của từng công cụ nằm ở mục [Rendering and shaders](docs/en/tools.md#rendering-and-shaders) trong tài liệu công cụ (tiếng Anh).
+
 ## Công cụ
+
+[Tài liệu công cụ (tiếng Anh)](docs/en/tools.md) liệt kê 111 công cụ. Con số này bao gồm các công cụ có điều kiện, chỉ xuất hiện khi có gói Timeline, Recorder hoặc Test Framework.
 
 Các công cụ hỗ trợ chẩn đoán (Console, `Editor.log`, trạng thái biên dịch, kiểm thử, cấu trúc phân cấp scene, đọc asset); tạo và chỉnh sửa GameObject, component, asset, scene, prefab và Animator Controller; kết xuất; Timeline và Recorder; build; chạy đoạn mã C#; và mô phỏng thao tác trong Editor. Mỗi lần gọi công cụ tạo hoặc chỉnh sửa được gộp thành một bước Undo.
 
 Công cụ Timeline chỉ xuất hiện khi có `com.unity.timeline`; công cụ Recorder cần cả `com.unity.recorder` và `com.unity.timeline`; `test_run` và `test_results` cần `com.unity.test-framework`.
 
-Danh sách đầy đủ cùng các lưu ý trước khi chỉnh sửa nằm trong [tài liệu công cụ (tiếng Anh)](docs/en/tools.md). Thêm `?group=diagnostics,authoring` vào URL MCP để `tools/list` chỉ trả về các nhóm đó.
+Danh sách đầy đủ cùng các lưu ý trước khi chỉnh sửa nằm trong [tài liệu công cụ (tiếng Anh)](docs/en/tools.md). Thêm `?group=diagnostics,authoring` vào URL MCP để `tools/list` chỉ trả về các nhóm đó. Ứng dụng khách nhận mô tả của mọi công cụ trong mỗi yêu cầu; dung lượng đó được ghi ở phần [Số liệu đo thực tế](#số-liệu-đo-thực-tế) bên dưới ([Kết nối ứng dụng khách MCP (tiếng Anh)](docs/en/mcp-clients.md)).
+
+## Số liệu đo thực tế
+
+Tất cả các số liệu dưới đây được đo vào ngày 2026-12-18, trên cùng một máy và trong cùng một ngày. Ở môi trường khác, số liệu sẽ khác.
+
+| Hạng mục | Giá trị | Ghi chú |
+|---|---|---|
+| Khởi động CLI (`isuzu-unity-cli --version`) | p50 14,8 ms | Không kết nối tới Editor |
+| `tools/list` của MCP (giữ kết nối) | p50 0,51 ms | Đo với Editor theo điều kiện bên dưới |
+| Định nghĩa của toàn bộ công cụ (112 công cụ) | 31.994 token (khoảng 32.000) | Không lọc bằng `?group=` |
+| Danh sách chỉ có tên công cụ (`isuzu-unity-cli tools` không có đối số) | 357 token | |
+
+Điều kiện đo:
+
+- Windows 11 Pro / Core i9-14900KF
+- isuzu-unity-cli 4.4.2; máy chủ MCP (gói nhúng trong Editor) 4.4.1
+- Khi đo `tools/list`, Unity Editor 6000.7.1f1 đã được khởi động sẵn, mở một dự án thực tế với 3.468 đối tượng trong scene. Đồng thời còn một Editor khác cũng đang chạy. Việc khởi động CLI không cần Editor, nhưng được đo cùng ngày trên cùng máy.
+- Thời gian là giá trị p50 (trung vị) của 30 lần đo sau 3 lần khởi động làm nóng.
+- Số token là JSON theo định dạng API, được đếm bằng `o200k_base` của tiktoken. Dùng tokenizer khác sẽ cho số khác.
+- Con số 112 là số công cụ mà `tools/list` trả về trong môi trường này. Nó thay đổi tùy theo các gói đã cài đặt và các yếu tố tương tự.
+
+Định nghĩa của toàn bộ công cụ cộng lại khoảng 32.000 token, không hề nhẹ, và ứng dụng khách nhận nó trong mỗi yêu cầu. Bạn có thể giảm lượng thực tế phải trả bằng cách thêm `?group=` vào URL MCP để chỉ giữ các nhóm cần thiết, hoặc tìm công cụ cần dùng trong danh sách chỉ có tên (357 token) rồi chỉ xem định nghĩa của công cụ đó bằng `isuzu-unity-cli tools <tên>`.
 
 ## Thêm công cụ
 
@@ -124,6 +183,7 @@ Các tài liệu kỹ thuật dưới đây hiện dùng tiếng Anh; CHANGELOG 
 - [Kiến trúc](docs/en/architecture.md): sơ đồ, các lớp phía Editor, cài đặt, kiểm thử
 - [Khắc phục sự cố](docs/en/troubleshooting.md)
 - [Bảo mật](docs/en/security.md)
+- [Chính sách ký mã (Code signing policy, tiếng Anh)](docs/en/code-signing-policy.md)
 - [Cập nhật](docs/en/updating.md): cần chạy gì tùy theo phiên bản đang dùng
 - [Chuyển từ v3](docs/en/migration-v3.md)
 - [CHANGELOG](jp.shiranui-isuzu.unity-mcp/CHANGELOG.md)

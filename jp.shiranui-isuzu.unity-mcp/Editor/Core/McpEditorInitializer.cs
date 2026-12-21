@@ -126,6 +126,7 @@ namespace UnityMCP.Editor.Core
 
         private static void OnBeforeAssemblyReload()
         {
+            PrepareForAssemblyReload();
             if (!McpServiceManager.Instance.TryGetService<McpHttpServer>(out var server))
                 return;
 
@@ -137,14 +138,16 @@ namespace UnityMCP.Editor.Core
             SessionState.SetBool(SessionKeyWasRunning, server.IsRunning);
             SessionState.SetBool(SessionKeyHasReloadState, true);
 
-            // A reload discards the sequencer's static state, so anything still advancing would
-            // never settle and its request would block for the whole sync window.
-            FrameSequencer.CancelAll("Domain reload.");
-
             // The descriptor stays: the server returns on the same port in a moment, and
             // withdrawing it would make clients drop the instance and any active selection.
             server.Dispose(withdrawDescriptor: false);
             McpServiceManager.Instance.RemoveService<McpHttpServer>();
+        }
+
+        internal static void PrepareForAssemblyReload()
+        {
+            SnippetExecution.CancelAll("Domain reload.");
+            FrameSequencer.CancelAll("Domain reload.");
         }
 
         private static void OnEditorQuitting()

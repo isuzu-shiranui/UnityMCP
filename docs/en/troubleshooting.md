@@ -60,7 +60,7 @@ After a failed compile, the Editor keeps running the previous assembly and sets 
 
 ## A call returned a job id
 
-Work slower than `syncWaitMs` (3 s by default) becomes a job. Collect the result with `isuzu-unity-cli jobs <id>` or the `job_status` tool. Do not repeat the call. The work is still running.
+Work slower than `syncWaitMs` (3 s by default) becomes a job. Wait for the result with `isuzu-unity-cli jobs <id> --wait` or the `job_wait` tool. Do not repeat the call. The work is still running.
 
 ## A defined tool does not appear in the list
 
@@ -94,11 +94,11 @@ While the Editor shows a modal dialog, the main thread sits inside that dialog's
 
 The HTTP server keeps answering from a worker thread, so calls are still accepted. Anything that needs the main thread becomes a job and stays `running` until someone answers the dialog. The work is not stuck. It is waiting.
 
-Three places tell you. `/health` reports `mainThread` with `stalledMs`, which is how long the main thread has not run while work was waiting for it. The open dialog's title, message and buttons appear in the same place, as `dialog`.
+Three places tell you. `/health` reports `mainThread` with `stalledMs`, which is how long the main thread has not run while work was waiting for it. `blockedBy` in the same place names what holds it in one word: `dialog` for a question waiting on an answer, `call` for Unity's busy window over a call that is running, `progress` for a progress window, `stalled` for a stop with nothing visible, and `null` when nothing holds it. It decides between exit codes 5 and 6 when a CLI wait runs out. The open dialog's title, message and buttons appear in the same place, as `dialog`.
 
 Every answer that returns a job, and every `job_status` result while it runs, appends a sentence to `message` naming the dialog's title, message and buttons when one is detected. When no dialog is visible but the main thread has not run for more than 5 seconds, the sentence says so instead. `isuzu-unity-cli call` and `verify` print that sentence on stderr.
 
-To recover, read the dialog with `editor_dialog_list` first. Then press a button with `editor_dialog_press`, passing the button's visible text and `confirm: true`. Buttons like `Don't Save` or `Discard` throw away unsaved work. When unsure press `Cancel`, fix the cause such as an unsaved scene, and repeat the original call.
+To recover, read the dialog with `editor_dialog_list` first. Then press a button with `editor_dialog_press`, passing the button's visible text and `confirm: true`. Buttons like `Don't Save` or `Discard` throw away unsaved work. When unsure press `Cancel`, fix the cause such as an unsaved scene, and repeat the original call. `editor_dialog_press` checks that the dialog closed after the press and returns `dialog_still_open` when it did not; answer the dialog in the Editor then.
 
 Once a button is pressed, the waiting job completes and `job_status` returns its result. Dialog detection works on Windows only. Elsewhere `editor_dialog_list` returns `supported: false`, and the dialog has to be answered in the Editor.
 

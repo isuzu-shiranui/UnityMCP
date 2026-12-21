@@ -6,7 +6,7 @@
 
 Unity の Package Manager は、git URL のパッケージを取得するのに Git クライアントを呼び出します。PATH に Git が無いとこのエラーで止まります。[git-scm.com](https://git-scm.com/downloads) から入れて Unity を再起動してください。
 
-Git を使わずに入れる経路もあります。VCC（VRChat Creator Companion）と ALCOM はパッケージを zip でダウンロードするので、Git を呼び出しません。
+Git を使わずに入れる方法もあります。VCC（VRChat Creator Companion）と ALCOM はパッケージを zip でダウンロードするので、Git を呼び出しません。
 
 ```
 https://unity-mcp.shiranui-isuzu.dev/vpm.json
@@ -14,7 +14,7 @@ https://unity-mcp.shiranui-isuzu.dev/vpm.json
 
 この URL を貼り付ける場所は、VCC では Settings ページの Packages タブにある Add Repository です。ALCOM では「パッケージ&テンプレート」の「VPMリポジトリ」ページにある「VPMリポジトリを追加」です。ワンクリックで追加するリンクは [導入ガイド](https://unity-mcp.shiranui-isuzu.dev/#vpm-title) にあります。
 
-追加すると、プロジェクトのパッケージ一覧に Unity MCP が並びます。リポジトリは公開しているすべての版を載せているので、古い版を指定して入れることもできます。
+追加すると、プロジェクトのパッケージ一覧に Unity MCP が並びます。リポジトリは公開しているすべてのバージョンを載せているので、古いバージョンを指定して入れることもできます。
 
 ## `isuzu-unity-cli projects` が何も返さないとき
 
@@ -58,9 +58,9 @@ CLI のコマンドと MCP サーバーは、最初に選んだプロジェク�
 
 コンパイルに失敗すると、Editor は直前のアセンブリのまま `isCompiling` を false に戻します。エラーが表示されないことは、成功を意味しません。`isuzu-unity-cli verify` はこの一連の確認を 1 回で行います。
 
-## 呼び出しが job ID を返したとき
+## コールが job ID を返したとき
 
-`syncWaitMs`（既定 3 秒）を超えた処理はジョブになります。`isuzu-unity-cli jobs <id>` または `job_status` ツールで結果を取ってください。同じ呼び出しをやり直さないでください。処理はまだ動いています。
+`syncWaitMs`（既定 3 秒）を超えた処理はジョブになります。`isuzu-unity-cli jobs <id> --wait` または `job_wait` ツールで結果を待ってください。同じコールをやり直さないでください。処理はまだ動いています。
 
 ## 定義ツールが一覧に出ないとき
 
@@ -72,7 +72,7 @@ CLI のコマンドと MCP サーバーは、最初に選んだプロジェク�
 
 対象は、表示されている Scene View である必要があります。フォーカスはツール側が送信前に自分で移すので、あらかじめ選んでおく必要はありません。移せなかったときだけ `window_not_active` になり、同じ DockArea でタブの裏にあるのがその代表的な原因です。
 
-座標はピクセルでなく point です。スクリーンショットの画素から座標を作る場合は、結果に含まれる `pixelsPerPoint` で割ってください。
+座標はピクセルでなく point です。スクリーンショットのピクセルから座標を作る場合は、結果に含まれる `pixelsPerPoint` で割ってください。
 
 ## Claude Desktop から接続できないとき
 
@@ -92,17 +92,17 @@ EditMode の実行前に、Test Runner は開いているシーンを閉じま�
 
 Editor がモーダルダイアログを表示していると、メインスレッドはそのダイアログのメッセージループの中で止まります。保存確認、パッケージのインポート確認、Asset Store のダイアログ、`EditorUtility.DisplayDialog` などが該当します。
 
-HTTP サーバーはワーカースレッドで動き続けるので、呼び出し自体は受け付けられます。しかしメインスレッドを使う処理はジョブになり、誰かがダイアログに答えるまで `running` のままです。処理が止まっているのではなく、待たされています。
+HTTP サーバーはワーカースレッドで動き続けるので、コール自体は受け付けられます。しかしメインスレッドを使う処理はジョブになり、誰かがダイアログに答えるまで `running` のままです。処理が止まっているのではなく、待たされています。
 
-この状態は 3 か所から分かります。`/health` の `mainThread` に `stalledMs` が入ります。待っている処理があるのに、メインスレッドが回っていない時間です。表示中のダイアログは同じ場所の `dialog` に、題名・本文・ボタンとして入ります。ジョブを返す応答と `job_status` の結果は、ダイアログを検出すると `message` にその題名・本文・ボタンを含む一文を追加します。ダイアログが見えないのにメインスレッドが 5 秒以上回っていないときは、その旨を追加します。`isuzu-unity-cli call` と `verify` はこの一文を標準エラー出力に出します。
+この状態は 3 か所から分かります。`/health` の `mainThread` に `stalledMs` が入ります。待っている処理があるのに、メインスレッドが回っていない時間です。同じ場所の `blockedBy` は、止めているものを 1 語で示します。`dialog` は答えを待っている質問、`call` は実行中のコールに対する Unity のビジー表示、`progress` は進捗ウィンドウ、`stalled` は見えるものが無いままの停止で、何も止めていなければ `null` です。CLI の待ちが尽きたときの終了コード 5 と 6 はこれで決まります。表示中のダイアログは同じ場所の `dialog` に、題名・本文・ボタンとして入ります。ジョブを返すレスポンスと `job_status` の結果は、ダイアログを検出すると `message` にその題名・本文・ボタンを含む一文を追加します。ダイアログが見えないのにメインスレッドが 5 秒以上回っていないときは、その旨を追加します。`isuzu-unity-cli call` と `verify` はこの一文を標準エラー出力に出します。
 
-対処は、まず `editor_dialog_list` で題名・本文・ボタンを読むことです。それから `editor_dialog_press` にボタンの表示文字列と `confirm: true` を渡して押します。`Don't Save` や `Discard` のようなボタンは未保存の作業を捨てます。迷ったときは `Cancel` を押し、原因（未保存のシーンなど）を直してから元の呼び出しをやり直してください。
+対処は、まず `editor_dialog_list` で題名・本文・ボタンを読むことです。それから `editor_dialog_press` にボタンの表示文字列と `confirm: true` を渡して押します。`Don't Save` や `Discard` のようなボタンは未保存の作業を捨てます。迷ったときは `Cancel` を押し、原因（未保存のシーンなど）を直してから元のコールをやり直してください。`editor_dialog_press` は押したあとダイアログが閉じたことを確かめ、閉じなければ `dialog_still_open` を返します。そのときは Editor 側で答えてください。
 
 押した後は、待っていたジョブが `job_status` で完了に変わります。ダイアログの検出と操作は Windows 限定です。他の OS では `editor_dialog_list` が `supported: false` を返すので、Editor 側でダイアログに答えてください。
 
-## フォーカスの無い Editor で呼び出しが約 100 ms かかるとき
+## フォーカスの無い Editor でコールが約 100 ms かかるとき
 
-Editor はフォーカスを失うと、メインループを約 100 ms 間隔でしか回しません。サーバーは要求が待っている間 Editor を起こすので、通常は数 ms で処理されます。
+Editor はフォーカスを失うと、メインループを約 100 ms 間隔でしか回しません。サーバーはリクエストが待っている間 Editor を起こすので、通常は数 ms で処理されます。
 
 `/health` の `loopWaker` が `unavailable` なら、その Unity には内部の起こす手段が無く、この待ち時間が残ります。その状態では、複数フレームにまたがる入力ツールも遅くなります。`input_pointer` の既定のドラッグは、`steps` 30 と `frames_per_step` 1 で 33 フレームです。これだけでも約 3 秒かかり、`syncWaitMs` を超えて job id が返ります。Editor にフォーカスを与えるか、`job_status` で結果を取ってください。
 
@@ -116,4 +116,4 @@ Editor を手前に出してから撮り直すか、`game` と `scene` を使っ
 
 MCP の URL に `?group=diagnostics,authoring` のようにグループを付けると、`tools/list` がそのグループだけを返します。グループは `diagnostics` / `authoring` / `rendering` / `timeline` / `build` / `code` / `input` の 7 つです。
 
-CLI では `isuzu-unity-cli tools --group <name>` で同じ絞り込みができます。呼び出し自体は、絞り込みの影響を受けません。
+CLI では `isuzu-unity-cli tools --group <name>` で同じ絞り込みができます。コール自体は、絞り込みの影響を受けません。

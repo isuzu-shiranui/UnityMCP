@@ -120,6 +120,83 @@ public sealed class CallCommandTests
         Assert.Equal(2, server.Requests.Count);
     }
 
+    [Theory]
+    [InlineData("Domain reload.")]
+    [InlineData("Unity MCP server stopped.")]
+    public async Task AnInterruptedAsyncSnippetIsNeverSentAgainDuringTheSyncWait(string reason)
+    {
+        using var server = new FakeUnityServer();
+        var effects = 0;
+        server.Route("/tools/execute_code", () =>
+        {
+            effects++;
+            return new ScriptedResponse(409,
+                new System.Text.Json.Nodes.JsonObject
+                {
+                    ["status"] = "error",
+                    ["error"] = new System.Text.Json.Nodes.JsonObject { ["code"] = "execution_interrupted", ["message"] = reason },
+                }.ToJsonString());
+        });
+        var (context, _, _) = Context(server);
+        var error = await Assert.ThrowsAsync<UnityError>(() => Call(context, "execute_code", "--code", "await McpSnippet.NextFrame();"));
+        Assert.Equal("execution_interrupted", error.Code);
+        Assert.Equal(1, effects);
+        Assert.Single(server.Requests);
+    }
+
+    [Theory]
+    [InlineData("Domain reload.")]
+    [InlineData("Unity MCP server stopped.")]
+    public async Task AnInterruptedJobFailsWithoutRepeatingTheOriginalSnippet(string reason)
+    {
+        using var server = new FakeUnityServer();
+        var effects = 0;
+        server.Route("/tools/execute_code", () =>
+        {
+            effects++;
+            return new ScriptedResponse(202, """{"status":"success","result":{"state":"running","jobId":"j1"}}""");
+        });
+        server.Route("/jobs/j1", () => new ScriptedResponse(200,
+            new System.Text.Json.Nodes.JsonObject
+            {
+                ["status"] = "success",
+                ["result"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = "j1",
+                    ["status"] = "failed",
+                    ["errorCode"] = "execution_interrupted",
+                    ["error"] = reason,
+                },
+            }.ToJsonString()));
+        var (context, _, error) = Context(server);
+        Assert.Equal(1, await Call(context, "execute_code", "--code", "await McpSnippet.NextFrame();"));
+        Assert.Contains("execution_interrupted", error.ToString());
+        Assert.Equal(1, effects);
+        Assert.Single(server.Requests, request => request.Path == "/tools/execute_code");
+    }
+
+    [Fact]
+    public async Task AJobWhoseListenerClosesStopsWaitingWithoutReplayingTheSnippet()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(202, """{"status":"success","result":{"state":"running","jobId":"j1"}}""")
+            .EnqueueDrop();
+        var (context, _, _) = Context(server);
+        var error = await Assert.ThrowsAsync<UnityError>(() => Call(context, "execute_code", "--code", "await McpSnippet.NextFrame();"));
+        Assert.Equal("job_interrupted", error.Code);
+        Assert.Equal(2, server.Requests.Count);
+        Assert.Equal("/jobs/j1", server.Requests[1].Path);
+    }
+
+    [Fact]
+    public async Task AClosedListenerDuringTheSyncWaitDoesNotReplayTheSnippet()
+    {
+        using var server = new FakeUnityServer().EnqueueDrop();
+        var (context, _, _) = Context(server);
+        await Assert.ThrowsAsync<UnityError>(() => Call(context, "execute_code", "--code", "await McpSnippet.NextFrame();"));
+        Assert.Single(server.Requests);
+    }
+
     [Fact]
     public async Task NoWaitPrintsTheFirstAnswer()
     {

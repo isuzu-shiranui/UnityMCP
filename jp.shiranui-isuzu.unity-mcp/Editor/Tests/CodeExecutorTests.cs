@@ -1,5 +1,13 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 using Newtonsoft.Json.Linq;
 
@@ -24,6 +32,13 @@ namespace UnityMCP.Editor.Tests
         private static string Base64(string code)
         {
             return Convert.ToBase64String(new UTF8Encoding(false).GetBytes(code));
+        }
+
+        private static List<MetadataReference> RefreshReferences()
+        {
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            typeof(CodeExecutor).GetMethod("EnsureReferences", flags).Invoke(null, null);
+            return (List<MetadataReference>)typeof(CodeExecutor).GetField("cachedReferences", flags).GetValue(null);
         }
 
         [Test]
@@ -201,18 +216,6 @@ try {
         }
 
         [Test]
-        public void IncompleteTaskIsReportedRatherThanAwaited()
-        {
-            // Blocking on a continuation that may itself need the main thread would deadlock
-            // the Editor, so the value is deliberately not read.
-            var result = Run("return System.Threading.Tasks.Task.Delay(30000);");
-
-            Assert.That(result["error"], Is.Null, (string)result["error"]);
-            Assert.That(result["returnValue"], Is.Null);
-            Assert.That(result["note"].Value<string>(), Does.Contain("had not completed"));
-        }
-
-        [Test]
         public void CompletedTaskValueIsUnwrapped()
         {
             var result = Run("return System.Threading.Tasks.Task.FromResult(41 + 1);");
@@ -260,16 +263,72 @@ try {
         }
 
         [Test]
-        public void SeesAssembliesLoadedAfterTheFirstCompilation()
+        public void LoadingDistinctSnippetsDoesNotInvalidateReferences()
         {
-            // A reference list built once and never rebuilt cannot reach anything loaded
-            // later, including the assemblies an earlier snippet created.
-            Run("return 1;");
+            var first = Run($"return \"reference cache {Guid.NewGuid():N}\";");
+            Assert.That(first["error"], Is.Null, first.ToString());
+            var references = RefreshReferences();
+            var originalReferences = references.ToArray();
+            var assembliesBefore = AppDomain.CurrentDomain.GetAssemblies();
 
-            var result = Run("return typeof(McpCodeExecution.Runner) != null;");
+            var second = Run($"return \"reference cache {Guid.NewGuid():N}\";");
 
-            Assert.That(result["error"], Is.Null, (string)result["error"]);
-            Assert.That(result["returnValue"].Value<bool>(), Is.True);
+            Assert.That(second["error"], Is.Null, second.ToString());
+            var addedAssemblies = AppDomain.CurrentDomain.GetAssemblies().Except(assembliesBefore).ToArray();
+            Assert.That(addedAssemblies, Is.Not.Empty);
+            Assert.That(addedAssemblies.All(a => !a.IsDynamic && string.IsNullOrEmpty(a.Location)), Is.True);
+            Assert.That(RefreshReferences(), Is.SameAs(references));
+            Assert.That(references.Count, Is.EqualTo(originalReferences.Length));
+            for (var i = 0; i < originalReferences.Length; i++)
+            {
+                Assert.That(references[i], Is.SameAs(originalReferences[i]));
+            }
+        }
+
+        [Test]
+        public void DynamicAssembliesDoNotInvalidateReferences()
+        {
+            var references = RefreshReferences();
+            var assembly = AssemblyBuilder.DefineDynamicAssembly(
+                new AssemblyName("ReferenceCacheDynamic_" + Guid.NewGuid().ToString("N")),
+                AssemblyBuilderAccess.Run);
+            assembly.DefineDynamicModule("Main");
+
+            Assert.That(RefreshReferences(), Is.SameAs(references));
+        }
+
+        [Test]
+        public void NewFileBackedAssemblyIsReferencedWithoutReplacingExistingReferences()
+        {
+            var typeName = "ReferenceCacheProbe_" + Guid.NewGuid().ToString("N");
+            var compilation = CSharpCompilation.Create(
+                typeName,
+                new[] { CSharpSyntaxTree.ParseText($"public static class {typeName} {{ public static int Value => 42; }}") },
+                new[] { MetadataReference.CreateFromFile(typeof(object).Assembly.Location) },
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var stream = new MemoryStream();
+            var emitted = compilation.Emit(stream);
+            Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
+
+            // Loaded assemblies and metadata mappings can keep the DLL in use until a domain reload.
+            var path = Path.Combine(UnityEngine.Application.temporaryCachePath, typeName + ".dll");
+            File.WriteAllBytes(path, stream.ToArray());
+            var originalReferences = RefreshReferences().Cast<PortableExecutableReference>()
+                .ToDictionary(r => r.FilePath, StringComparer.Ordinal);
+            var assembly = Assembly.LoadFrom(path);
+            Assert.That(originalReferences.ContainsKey(assembly.Location), Is.False);
+
+            var result = Run($"return {typeName}.Value;");
+
+            Assert.That(result["error"], Is.Null, result.ToString());
+            Assert.That(result["returnValue"].Value<int>(), Is.EqualTo(42));
+            var references = RefreshReferences().Cast<PortableExecutableReference>()
+                .ToDictionary(r => r.FilePath, StringComparer.Ordinal);
+            Assert.That(references.ContainsKey(assembly.Location), Is.True);
+            foreach (var entry in originalReferences)
+            {
+                Assert.That(references[entry.Key], Is.SameAs(entry.Value), entry.Key);
+            }
         }
 
         /// <summary>

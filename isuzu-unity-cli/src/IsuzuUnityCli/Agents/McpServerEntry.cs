@@ -60,17 +60,40 @@ public static class McpServerEntry
         return ["projects", projectRoot, "mcpServers", AgentCatalog.ServerName];
     }
 
-    public static JsonNode For(AgentTarget target, InstanceDescriptor descriptor, string executablePath)
+    /// <summary>The tool groups an entry can be narrowed to, as the Editor names them.</summary>
+    public static readonly string[] Groups = ["diagnostics", "authoring", "rendering", "timeline", "build", "code", "input"];
+
+    /// <param name="groups">Comma-separated tool groups, or null for every tool.</param>
+    public static JsonNode For(AgentTarget target, InstanceDescriptor descriptor, string executablePath, string? groups = null)
     {
+        var url = WithGroups(descriptor.McpUrlOrDefault, groups);
+
         return target.Name switch
         {
-            "claude-code" => Http(descriptor.McpUrlOrDefault, BearerFor(descriptor), includeType: true),
-            "claude-desktop" => Stdio(executablePath, descriptor.ProjectName),
-            "cursor" => Http(descriptor.McpUrlOrDefault, BearerFor(descriptor), includeType: false),
-            "gemini" => Gemini(descriptor.McpUrlOrDefault, BearerFor(descriptor)),
-            "vscode" => Http(descriptor.McpUrlOrDefault, VsCodeTokenReference, includeType: true),
-            _ => Http(descriptor.McpUrlOrDefault, BearerFor(descriptor), includeType: true),
+            "claude-code" => Http(url, BearerFor(descriptor), includeType: true),
+            "claude-desktop" => Stdio(executablePath, descriptor.ProjectName, groups),
+            "cursor" => Http(url, BearerFor(descriptor), includeType: false),
+            "gemini" => Gemini(url, BearerFor(descriptor)),
+            "vscode" => Http(url, VsCodeTokenReference, includeType: true),
+            _ => Http(url, BearerFor(descriptor), includeType: true),
         };
+    }
+
+    /// <summary>The endpoint with <c>?group=</c>, so the client is offered only those groups' tools.</summary>
+    public static string WithGroups(string mcpUrl, string? groups) =>
+        string.IsNullOrEmpty(groups) ? mcpUrl : mcpUrl + (mcpUrl.Contains('?') ? "&" : "?") + "group=" + groups;
+
+    /// <summary>The URL without its query: the part that names the Editor.</summary>
+    public static string? Address(string? url) => url?.Split('?')[0];
+
+    /// <summary>The groups an entry's URL narrows it to, so a rewrite keeps them.</summary>
+    public static string? GroupsOf(string? url)
+    {
+        var query = url?.Split('?', 2) is { Length: 2 } parts ? parts[1] : null;
+        return query?.Split('&').Select(pair => pair.Split('=', 2))
+            .FirstOrDefault(pair => pair.Length == 2 && pair[0] == "group") is { } found
+            ? Uri.UnescapeDataString(found[1])
+            : null;
     }
 
     public static JsonObject Http(string mcpUrl, string authorization, bool includeType)
@@ -96,12 +119,16 @@ public static class McpServerEntry
         };
     }
 
-    public static JsonObject Stdio(string executablePath, string projectName)
+    public static JsonObject Stdio(string executablePath, string projectName, string? groups = null)
     {
+        var args = string.IsNullOrEmpty(groups)
+            ? new JsonArray("mcp-stdio", "--project", projectName)
+            : new JsonArray("mcp-stdio", "--project", projectName, "--group", groups);
+
         return new JsonObject
         {
             ["command"] = executablePath,
-            ["args"] = new JsonArray("mcp-stdio", "--project", projectName),
+            ["args"] = args,
         };
     }
 
@@ -173,9 +200,9 @@ public static class McpServerEntry
     }
 
     /// <summary>The body of the Codex table, without its header line.</summary>
-    public static string TomlBody(InstanceDescriptor descriptor)
+    public static string TomlBody(InstanceDescriptor descriptor, string? groups = null)
     {
-        return $"url = {TomlConfigEditor.Quote(descriptor.McpUrlOrDefault)}\n" +
+        return $"url = {TomlConfigEditor.Quote(WithGroups(descriptor.McpUrlOrDefault, groups))}\n" +
                $"http_headers = {{ Authorization = {TomlConfigEditor.Quote(BearerFor(descriptor))} }}\n";
     }
 

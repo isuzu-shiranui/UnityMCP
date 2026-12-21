@@ -49,6 +49,7 @@ namespace UnityMCP.Editor.Settings
         private bool showSnippet;
         private string cliPath;
         private bool cliLooked;
+        private bool wingetPresent;
         private List<string> registeredIn;
         private bool registrationLooked;
         private string registerReport;
@@ -221,6 +222,7 @@ namespace UnityMCP.Editor.Settings
             {
                 this.cliLooked = true;
                 this.cliPath = IsuzuCliLocator.TryFind(out var found) ? found : null;
+                this.wingetPresent = IsuzuCliLocator.WingetPresent();
             }
 
             if (this.cliPath != null)
@@ -233,6 +235,10 @@ namespace UnityMCP.Editor.Settings
                 return;
             }
 
+            var isWindows = Application.platform == RuntimePlatform.WindowsEditor;
+            var useWinget = isWindows && this.wingetPresent;
+            var installCommand = IsuzuCliLocator.InstallCommand(isWindows, this.wingetPresent);
+
             EditorGUILayout.BeginHorizontal();
             GUILayout.Label("✗", GUILayout.Width(16));
             GUILayout.Label(McpEditorText.Tr("isuzu-unity-cli not found on PATH"));
@@ -240,13 +246,13 @@ namespace UnityMCP.Editor.Settings
 
             if (GUILayout.Button(McpEditorText.Tr("Install"), GUILayout.Width(90)))
             {
-                OpenInstallTerminal();
+                OpenInstallTerminal(useWinget);
                 this.cliLooked = false;
             }
 
             if (GUILayout.Button(McpEditorText.Tr("Copy command"), GUILayout.Width(130)))
             {
-                EditorGUIUtility.systemCopyBuffer = IsuzuCliLocator.InstallCommand();
+                EditorGUIUtility.systemCopyBuffer = installCommand;
             }
 
             // The install runs in a terminal of its own, and nothing tells this window when it
@@ -259,10 +265,15 @@ namespace UnityMCP.Editor.Settings
 
             EditorGUILayout.EndHorizontal();
 
-            EditorGUILayout.HelpBox(
-                McpEditorText.Tr("Command-line agents need the CLI. MCP clients reach the endpoint below without it.")
-                + "\n" + IsuzuCliLocator.InstallCommand(),
-                MessageType.None);
+            var help = McpEditorText.Tr("Command-line agents need the CLI. MCP clients reach the endpoint below without it.")
+                + "\n" + installCommand;
+
+            if (useWinget)
+            {
+                help += "\n" + McpEditorText.Tr("Without winget:") + " " + IsuzuCliLocator.ScriptInstallCommand(isWindows);
+            }
+
+            EditorGUILayout.HelpBox(help, MessageType.None);
         }
 
         /// <summary>
@@ -704,14 +715,23 @@ namespace UnityMCP.Editor.Settings
         }
 
         /// <summary>
-        /// Runs the install script in a terminal the user can see, so a failure is readable
-        /// rather than swallowed by a hidden process.
+        /// Runs the install in a terminal the user can see, so a failure is readable rather than
+        /// swallowed by a hidden process.
         /// </summary>
-        private static void OpenInstallTerminal()
+        private static void OpenInstallTerminal(bool useWinget)
         {
             try
             {
-                if (Application.platform == RuntimePlatform.WindowsEditor)
+                if (useWinget)
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = $"-NoExit -Command \"{IsuzuCliLocator.WingetInstallCommand}\"",
+                        UseShellExecute = true,
+                    });
+                }
+                else if (Application.platform == RuntimePlatform.WindowsEditor)
                 {
                     // Security software refuses to create a process whose command line downloads
                     // and runs a script in one expression, and the refusal arrives as an access
@@ -754,7 +774,8 @@ namespace UnityMCP.Editor.Settings
             }
             catch (System.Exception e)
             {
-                UnityEngine.Debug.LogError($"[Unity MCP] Could not open a terminal: {e.Message}. Run this yourself: {IsuzuCliLocator.InstallCommand()}");
+                var command = IsuzuCliLocator.InstallCommand(Application.platform == RuntimePlatform.WindowsEditor, useWinget);
+                UnityEngine.Debug.LogError($"[Unity MCP] Could not open a terminal: {e.Message}. Run this yourself: {command}");
             }
         }
     }

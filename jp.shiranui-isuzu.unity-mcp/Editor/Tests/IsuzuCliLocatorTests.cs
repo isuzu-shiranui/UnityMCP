@@ -124,5 +124,41 @@ namespace UnityMCP.Editor.Tests
 
             Assert.That(candidates, Is.EqualTo(new[] { Path.Combine(home, ".local", "bin", "isuzu-unity-cli") }));
         }
+
+        /// <summary>
+        /// A failed winget is not followed by the script, which would install a second copy beside
+        /// one winget already has.
+        /// </summary>
+        [Test]
+        public void WithWingetTheCommandIsWingetAlone()
+        {
+            Assert.That(IsuzuCliLocator.InstallCommand(isWindows: true, wingetPresent: true),
+                Is.EqualTo(IsuzuCliLocator.WingetInstallCommand));
+            Assert.That(IsuzuCliLocator.InstallCommand(isWindows: true, wingetPresent: false),
+                Is.EqualTo(IsuzuCliLocator.ScriptInstallCommand(isWindows: true)));
+        }
+
+        /// <summary>
+        /// winget.exe is an app execution alias, a reparse point with no contents. This checks that
+        /// the Editor's runtime reports it the way a directory listing does, on a machine with winget
+        /// and on one without.
+        /// </summary>
+        [Test]
+        public void WingetPresenceMatchesTheDirectoryListing()
+        {
+            var alias = IsuzuCliLocator.WingetAliasPath(Environment.GetEnvironmentVariable);
+
+            if (Path.DirectorySeparatorChar != '\\' || alias == null)
+            {
+                Assert.That(IsuzuCliLocator.WingetPresent(), Is.False);
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(alias);
+            var listed = Directory.Exists(directory)
+                && Directory.GetFiles(directory, "winget.exe").Length > 0;
+
+            Assert.That(IsuzuCliLocator.WingetPresent(), Is.EqualTo(listed));
+        }
     }
 }

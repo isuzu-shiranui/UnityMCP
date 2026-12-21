@@ -26,6 +26,21 @@ public static class UpdateCommand
         ParsedArgs parsed, CommandContext context,
         Func<ParsedArgs, CommandContext, Task<int>>? upgrade = null)
     {
+        var (code, tag) = await Move(parsed, context, upgrade);
+
+        if (tag is not null)
+        {
+            DesktopExtension.ReportIfBehind(tag, context);
+        }
+
+        return code;
+    }
+
+    /// <summary>Moves the CLI and the packages, and returns the release it aimed at.</summary>
+    private static async Task<(int Code, string? Tag)> Move(
+        ParsedArgs parsed, CommandContext context,
+        Func<ParsedArgs, CommandContext, Task<int>>? upgrade)
+    {
         context.Cancellation.ThrowIfCancellationRequested();
         upgrade ??= UpgradeCommand.Run;
         var install = CliInstall.Read(context.ExecutablePath);
@@ -34,7 +49,7 @@ public static class UpdateCommand
         if (release is not null && !install.ReplacesItself)
         {
             context.Err.WriteLine(UpgradeCommand.ReleaseRefusal(install));
-            return 1;
+            return (1, null);
         }
 
         // A named release is the target for the packages and the CLI alike, an older one included:
@@ -47,7 +62,7 @@ public static class UpdateCommand
             context.Err.WriteLine(
                 "Could not reach GitHub to find out what the newest release is. "
                 + "Nothing was changed.");
-            return 1;
+            return (1, tag);
         }
 
         var current = Program.Version();
@@ -82,7 +97,7 @@ public static class UpdateCommand
             if (await upgrade(Reparse(tag), context) != 0)
             {
                 context.Err.WriteLine("CLI upgrade did not finish successfully; project manifests were not changed.");
-                return 1;
+                return (1, tag);
             }
 
             context.Out.WriteLine($"  installed {tag}.");
@@ -119,16 +134,23 @@ public static class UpdateCommand
 
         if (installed)
         {
-            return failed ? 1 : 0;
+            return (failed ? 1 : 0, tag);
         }
 
         context.Out.WriteLine();
         context.Out.WriteLine("CLI");
 
+        // A CLI that winget or dotnet tool replaced has not rewritten the agents' skills: only the
+        // installer path below runs the new binary's doctor --fix. This binary is that new one.
+        if (!parsed.HasFlag("dry-run"))
+        {
+            DoctorCommand.RefreshStaleSkills(context);
+        }
+
         if (!moves)
         {
             context.Out.WriteLine($"  already {current}.");
-            return failed ? 1 : 0;
+            return (failed ? 1 : 0, tag);
         }
 
         if (held)
@@ -142,11 +164,11 @@ public static class UpdateCommand
             }
 
             context.Out.WriteLine($"  Then run 'isuzu-unity-cli update' again to move the Unity projects to {tag}.");
-            return failed ? 1 : 0;
+            return (failed ? 1 : 0, tag);
         }
 
         context.Out.WriteLine($"  would install {tag}.");
-        return failed ? 1 : 0;
+        return (failed ? 1 : 0, tag);
     }
 
     /// <summary>Moves one project to <paramref name="version"/>, or says why it cannot.</summary>

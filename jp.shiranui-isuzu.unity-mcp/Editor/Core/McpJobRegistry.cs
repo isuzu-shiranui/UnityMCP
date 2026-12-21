@@ -43,6 +43,7 @@ namespace UnityMCP.Editor.Core
         {
             var id = $"{Sanitize(label)}-{this.generation}-{Interlocked.Increment(ref this.counter)}";
             var entry = new JobEntry(id, label, item);
+            item.SetJobId(id);
 
             lock (this.gate)
             {
@@ -191,6 +192,7 @@ namespace UnityMCP.Editor.Core
                     }
 
                     this.item = current;
+                    current.SetJobId(this.Id);
                     return current;
                 }
             }
@@ -212,6 +214,39 @@ namespace UnityMCP.Editor.Core
                     }
 
                     return this.completedUtc ??= DateTime.UtcNow;
+                }
+            }
+
+            /// <summary>
+            /// Blocks until the job has ended, the time is up, or <paramref name="keepWaiting"/>
+            /// says to stop. True when the job has ended.
+            /// </summary>
+            /// <remarks>
+            /// Waited in slices rather than on the item's own handle: the item a job follows
+            /// changes when a tool that only started its work hands over a deferred one, and a
+            /// server going down for a domain reload has to release the thread.
+            /// </remarks>
+            public bool WaitForEnd(int timeoutMs, Func<bool> keepWaiting = null)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+
+                while (true)
+                {
+                    var current = this.Item;
+
+                    if (current.IsCompleted)
+                    {
+                        return true;
+                    }
+
+                    var remaining = timeoutMs - watch.ElapsedMilliseconds;
+
+                    if (remaining <= 0 || (keepWaiting != null && !keepWaiting()))
+                    {
+                        return false;
+                    }
+
+                    current.Wait((int)Math.Min(remaining, 200));
                 }
             }
 

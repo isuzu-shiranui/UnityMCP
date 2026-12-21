@@ -12,7 +12,18 @@ isuzu-unity-cli update
 
 It installs the CLI first and then brings every running Editor's package to the same version. A CLI that cannot be installed leaves the manifests untouched.
 
-If the CLI was installed with winget or as a dotnet tool, `update` does not replace it. It prints that tool's update command instead; update it that way, then run `update` again.
+Once the CLI is replaced, the agents' skill is rewritten to the new version's as well.
+
+If the CLI was installed with winget or as a dotnet tool, `update` does not replace it. It prints that tool's update command instead; update it that way, then run `update` again. That second `update` brings the packages and the skill to the new version.
+
+The Claude Desktop extension (`isuzu-unity-cli.mcpb`) carries a CLI of its own, and nothing updates it. When an older one is installed, `update` and `doctor` say so and name the new bundle to download; open it to replace the old one. The project name you entered is kept.
+
+Going from 4.4.x to 4.5.0, these changes are visible to scripts and clients:
+
+- A wait in `call`, `jobs --wait`, `verify` or `wait` that runs out exits 5 when a dialog is waiting for an answer, 6 when the Editor is compiling, importing or inside another call, and 4 otherwise. A script that checks for 4 alone should take 5 and 6 as a timeout too.
+- `execute_code` replies leave out empty fields such as `output` and `note`. The return value is never left out.
+- Job cancellation reports `cancelled_before_start`, `cancel_requested`, `already_started` or `already_finished`.
+- `editor_dialog_press` fails with `dialog_still_open` when the dialog is still showing after the press.
 
 ## From 4.2.0
 

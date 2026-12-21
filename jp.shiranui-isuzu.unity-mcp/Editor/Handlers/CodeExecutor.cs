@@ -5,16 +5,17 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 
+using UnityEditor;
 using UnityEngine;
 
 using UnityMCP.Editor.Core;
@@ -24,20 +25,30 @@ namespace UnityMCP.Editor.Handlers
     /// <summary>
     /// Compiles and runs a C# snippet inside the Editor.
     /// </summary>
+    [InitializeOnLoad]
     internal static class CodeExecutor
     {
+        /// <summary>
+        /// One reference per assembly file, kept for the session.
+        /// </summary>
+        /// <remarks>
+        /// Building a <see cref="MetadataReference"/> is what makes a first compile slow: a fresh
+        /// set costs about 400 ms, while a compile against references Roslyn has already read
+        /// takes about 15 ms.
+        /// </remarks>
+        private static readonly Dictionary<string, MetadataReference> ReferencesByLocation = new(StringComparer.Ordinal);
+
         private static List<MetadataReference> cachedReferences;
 
         /// <summary>
-        /// Assembly count when <see cref="cachedReferences"/> was built.
+        /// Files of the loaded assemblies when <see cref="cachedReferences"/> was built.
         /// </summary>
         /// <remarks>
-        /// The list is rebuilt whenever the count moves. A list built once cannot see any
-        /// assembly loaded after the first execution — including the ones this very method
-        /// creates — and the snippet fails with "type exists but the compiler cannot see it".
-        /// Rebuilding costs about a tenth of a second on a new snippet.
+        /// Compared as a set of files rather than a count of assemblies. Every snippet loads an
+        /// assembly with no file, so a count moves on each new snippet and threw the references
+        /// away each time. A list that never changes would miss assemblies loaded later.
         /// </remarks>
-        private static int cachedReferenceAssemblyCount = -1;
+        private static HashSet<string> cachedReferenceLocations;
 
         /// <summary>
         /// Compiled snippets keyed by a hash of their source.
@@ -64,6 +75,7 @@ namespace UnityMCP.Editor.Handlers
             "System.Collections",
             "System.Collections.Generic",
             "System.Linq",
+            "System.Reflection",
             "System.Threading.Tasks",
             "UnityEngine",
             "UnityEditor",
@@ -81,6 +93,17 @@ namespace UnityMCP.Editor.Handlers
             NullValueHandling = NullValueHandling.Ignore,
             Converters = { new UnityValueConverter() },
         });
+
+        /// <summary>Drops empty fields from the reply envelope; the return value is left as the snippet gave it.</summary>
+        private static JObject Trim(JObject result)
+        {
+            foreach (var property in result.Properties().ToArray())
+                if (property.Name != "returnValue" && (property.Value.Type == JTokenType.Null
+                    || property.Value.Type == JTokenType.String && property.Value.Value<string>().Length == 0
+                    || property.Value is JContainer container && !container.HasValues))
+                    property.Remove();
+            return result;
+        }
 
         public static JObject Execute(JObject parameters)
         {
@@ -128,6 +151,36 @@ namespace UnityMCP.Editor.Handlers
         }
 
         /// <summary>
+        /// Compiles a snippet into the cache without running it, answering with the compile error
+        /// or null.
+        /// </summary>
+        /// <remarks>
+        /// For a tool that runs a snippet frames after it was called: a compile error found then
+        /// arrives as a failed job, after the frames before it have been spent.
+        /// </remarks>
+        internal static string Precompile(string code)
+        {
+            var wrappedCode = Wrap(code);
+            var hash = Hash(wrappedCode);
+
+            if (CompiledCache.ContainsKey(hash))
+            {
+                return null;
+            }
+
+            var compiled = Compile(wrappedCode, code, out var errors);
+
+            if (compiled == null)
+            {
+                return CompileErrorPrefix + "\n" + string.Join("\n", errors);
+            }
+
+            CompiledCache[hash] = compiled;
+            WarnIfDomainGrowing();
+            return null;
+        }
+
+        /// <summary>
         /// Reads the snippet from either <c>code</c> or <c>code_base64</c>.
         /// </summary>
         /// <remarks>
@@ -138,6 +191,9 @@ namespace UnityMCP.Editor.Handlers
         /// never sees ("Unrecognized escape sequence", "Newline in constant"), which is close
         /// to undiagnosable from the outside. Base64 has no escapes left to mangle.
         /// </remarks>
+        /// <summary>The snippet from <c>code</c> or <c>code_base64</c>, for the args overload.</summary>
+        internal static string ReadSnippet(JObject parameters) => ReadCode(parameters);
+
         private static string ReadCode(JObject parameters)
         {
             var encoded = parameters["code_base64"]?.ToString();
@@ -215,6 +271,7 @@ namespace UnityMCP.Editor.Handlers
             var namespaces = withArgs ? DefaultUsings.Concat(new[] { "Newtonsoft.Json.Linq" }) : DefaultUsings;
             var usings = string.Join("\n", namespaces.Select(u => $"using {u};"));
             var signature = withArgs ? "Execute(Newtonsoft.Json.Linq.JObject args)" : "Execute()";
+            var returnType = HasTopLevelAwait(code) ? "async Task<object>" : "object";
 
             return $@"
 {usings}
@@ -223,7 +280,7 @@ namespace McpCodeExecution
 {{
     public static class Runner
     {{
-        public static object {signature}
+        public static {returnType} {signature}
         {{
 #line 1 ""snippet""
 {code}
@@ -234,6 +291,27 @@ namespace McpCodeExecution
 }}";
         }
 
+        internal static bool HasTopLevelAwait(string code)
+        {
+            // Parsing runs on every call, cached snippets included, so most snippets skip it.
+            if (code.IndexOf("await", StringComparison.Ordinal) < 0)
+            {
+                return false;
+            }
+
+            var tree = CSharpSyntaxTree.ParseText(
+                "class Snippet { async Task<object> Execute() {\n" + code + "\n} }",
+                new CSharpParseOptions(LanguageVersion.Latest));
+            var body = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().First().Body;
+            return body.DescendantNodes(node =>
+                    !(node is AnonymousFunctionExpressionSyntax) && !(node is LocalFunctionStatementSyntax))
+                .Any(node => node is AwaitExpressionSyntax
+                    || node is ForEachStatementSyntax loop && loop.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword)
+                    || node is ForEachVariableStatementSyntax variables && variables.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword)
+                    || node is UsingStatementSyntax resource && resource.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword)
+                    || node is LocalDeclarationStatementSyntax declaration && declaration.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword));
+        }
+
         private static MethodInfo Compile(string wrappedCode, string snippet, out string[] errors)
         {
             EnsureReferences();
@@ -242,31 +320,31 @@ namespace McpCodeExecution
                 wrappedCode,
                 new CSharpParseOptions(LanguageVersion.Latest));
 
-            var compilation = CSharpCompilation.Create(
-                "McpDynamic_" + Guid.NewGuid().ToString("N"),
-                new[] { syntaxTree },
-                cachedReferences,
-                new CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary,
-                    optimizationLevel: OptimizationLevel.Release,
-                    allowUnsafe: true));
+            var compilation = CreateCompilation(syntaxTree);
 
             using var stream = new MemoryStream();
             var emitResult = compilation.Emit(stream);
 
             if (!emitResult.Success)
             {
-                errors = emitResult.Diagnostics
-                    .Where(d => d.Severity == DiagnosticSeverity.Error)
-                    .Select(d =>
-                    {
-                        const string marker = "#line 1 \"snippet\"\n";
-                        var start = wrappedCode.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
-                        var offset = Math.Max(0, Math.Min(snippet.Length, d.Location.SourceSpan.Start - start));
-                        var position = Microsoft.CodeAnalysis.Text.SourceText.From(snippet).Lines.GetLinePosition(offset);
-                        return $"line {position.Line + 1}, column {position.Character + 1}: {d.GetMessage()}";
-                    })
-                    .ToArray();
+                var diagnostics = emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+                var shown = new List<string>();
+                var lines = new HashSet<int>();
+                foreach (var diagnostic in diagnostics)
+                {
+                    const string marker = "#line 1 \"snippet\"";
+                    var start = wrappedCode.IndexOf('\n', wrappedCode.IndexOf(marker, StringComparison.Ordinal)) + 1;
+                    var offset = Math.Max(0, Math.Min(snippet.Length, diagnostic.Location.SourceSpan.Start - start));
+                    var position = Microsoft.CodeAnalysis.Text.SourceText.From(snippet).Lines.GetLinePosition(offset);
+                    if (shown.Count == 3 || !lines.Add(position.Line)) continue;
+                    string hint = null;
+                    try { hint = Hint(compilation, syntaxTree, diagnostic); }
+                    catch { /* Diagnostics must remain usable when semantic information is incomplete. */ }
+                    shown.Add($"line {position.Line + 1}, column {position.Character + 1}: {diagnostic.GetMessage()}" +
+                        (hint == null ? "" : " Hint: " + hint));
+                }
+                if (diagnostics.Length > shown.Count) shown.Add($"{diagnostics.Length - shown.Count} more errors.");
+                errors = shown.ToArray();
 
                 return null;
             }
@@ -278,31 +356,48 @@ namespace McpCodeExecution
         }
 
         /// <summary>
-        /// Rebuilds the metadata reference list when the set of loaded assemblies has changed.
+        /// Brings the reference list up to date with the assembly files now loaded.
         /// </summary>
         private static void EnsureReferences()
         {
-            var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+            var locations = new HashSet<string>(StringComparer.Ordinal);
 
-            if (cachedReferences != null && assemblies.Length == cachedReferenceAssemblyCount)
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (assembly.IsDynamic)
+                {
+                    continue;
+                }
+
+                var location = assembly.Location;
+                if (!string.IsNullOrEmpty(location))
+                {
+                    locations.Add(location);
+                }
+            }
+
+            if (cachedReferenceLocations != null && cachedReferenceLocations.SetEquals(locations))
             {
                 return;
             }
 
-            var references = new List<MetadataReference>(assemblies.Length);
+            var references = new List<MetadataReference>(locations.Count);
 
-            foreach (var assembly in assemblies)
+            foreach (var location in locations)
             {
-                if (assembly.IsDynamic || string.IsNullOrEmpty(assembly.Location))
+                if (ReferencesByLocation.TryGetValue(location, out var reference))
                 {
+                    references.Add(reference);
                     continue;
                 }
 
                 try
                 {
-                    if (File.Exists(assembly.Location))
+                    if (File.Exists(location))
                     {
-                        references.Add(MetadataReference.CreateFromFile(assembly.Location));
+                        reference = MetadataReference.CreateFromFile(location);
+                        ReferencesByLocation.Add(location, reference);
+                        references.Add(reference);
                     }
                 }
                 catch
@@ -312,45 +407,213 @@ namespace McpCodeExecution
             }
 
             cachedReferences = references;
-            cachedReferenceAssemblyCount = assemblies.Length;
+            cachedReferenceLocations = locations;
+        }
+
+        internal static object TaskValue(Task task)
+        {
+            for (var type = task.GetType(); type != null; type = type.BaseType)
+                if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+                    return type.GetGenericArguments()[0].FullName == "System.Threading.Tasks.VoidTaskResult"
+                        ? null : type.GetProperty("Result").GetValue(task);
+            return null;
+        }
+
+        private static CSharpCompilation CreateCompilation(SyntaxTree tree) =>
+            CSharpCompilation.Create("McpDynamic_" + Guid.NewGuid().ToString("N"), new[] { tree }, cachedReferences,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                    optimizationLevel: OptimizationLevel.Release, allowUnsafe: true));
+
+        private static string Hint(CSharpCompilation compilation, SyntaxTree tree, Diagnostic diagnostic)
+        {
+            var node = tree.GetRoot().FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+            var model = compilation.GetSemanticModel(tree);
+            if (diagnostic.Id == "CS1061" || diagnostic.Id == "CS0117")
+            {
+                var member = node.AncestorsAndSelf().OfType<MemberAccessExpressionSyntax>().FirstOrDefault();
+                if (member == null) return null;
+                var type = model.GetSymbolInfo(member.Expression).Symbol as INamedTypeSymbol
+                    ?? model.GetTypeInfo(member.Expression).Type;
+                if (type == null || type.TypeKind == TypeKind.Error) return null;
+                var name = member.Name.Identifier.ValueText;
+                var staticReceiver = model.GetSymbolInfo(member.Expression).Symbol is INamedTypeSymbol;
+                var candidates = new List<ISymbol>();
+                for (var current = type as INamedTypeSymbol; current != null; current = current.BaseType)
+                    candidates.AddRange(current.GetMembers().Where(symbol => !symbol.IsImplicitlyDeclared
+                        && symbol.IsStatic == staticReceiver
+                        && (symbol is IMethodSymbol || symbol is IPropertySymbol || symbol is IFieldSymbol || symbol is IEventSymbol)
+                        && model.IsAccessible(member.SpanStart, symbol) && Distance(name, symbol.Name) <= Math.Min(2, name.Length / 3)));
+                var signatures = candidates.OrderBy(symbol => Distance(name, symbol.Name))
+                    .ThenBy(symbol => symbol.ToDisplayString(), StringComparer.Ordinal)
+                    .Select(symbol => symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat.WithMemberOptions(
+                        SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeParameters))).Distinct().Take(3).ToArray();
+                return signatures.Length > 0 ? string.Join("; ", signatures) : NonPublic(type as INamedTypeSymbol, name, staticReceiver, member.Expression.ToString());
+            }
+            if (diagnostic.Id == "CS0246" || diagnostic.Id == "CS0103")
+            {
+                if (diagnostic.Id == "CS0103" && !(node.Parent is MemberAccessExpressionSyntax access && access.Expression == node))
+                    return null;
+                var name = node is GenericNameSyntax generic ? generic.Identifier.ValueText : node.ToString();
+                var arity = node is GenericNameSyntax genericName ? genericName.Arity : 0;
+                var matches = compilation.GetSymbolsWithName(name, SymbolFilter.Type).OfType<INamedTypeSymbol>().ToArray();
+                // Referenced namespaces are not included by GetSymbolsWithName.
+                foreach (var reference in compilation.References)
+                    if (compilation.GetAssemblyOrModuleSymbol(reference) is IAssemblySymbol assembly)
+                        matches = matches.Concat(FindTypes(assembly.GlobalNamespace, name)).ToArray();
+                var unique = matches.Where(symbol => symbol.Arity == arity && model.IsAccessible(node.SpanStart, symbol)).Distinct(SymbolEqualityComparer.Default).ToArray();
+                return unique.Length == 1 ? unique[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : null;
+            }
+            if (diagnostic.Id == "CS0619" || diagnostic.Id == "CS0618")
+            {
+                var symbol = model.GetSymbolInfo(node).Symbol;
+                var attribute = symbol?.GetAttributes().FirstOrDefault(value => value.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
+                return attribute != null && attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string : null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The reflection call that reaches a private or internal member of that name. Snippets are compiled
+        /// against public metadata only, so such a member reads as missing rather than inaccessible.
+        /// </summary>
+        private static string NonPublic(INamedTypeSymbol type, string name, bool isStatic, string receiver)
+        {
+            if (type == null) return null;
+            var nested = new List<string>();
+            for (var current = type; current != null; current = current.ContainingType) nested.Insert(0, current.MetadataName);
+            var ns = type.ContainingNamespace?.IsGlobalNamespace == false ? type.ContainingNamespace.ToDisplayString() + "." : "";
+            var metadataName = ns + string.Join("+", nested);
+            var runtime = AppDomain.CurrentDomain.GetAssemblies()
+                .Where(assembly => assembly.GetName().Name == type.ContainingAssembly?.Name)
+                .Select(assembly => assembly.GetType(metadataName)).FirstOrDefault(found => found != null);
+            // Private members of a base class are found only on the class that declares them.
+            const BindingFlags declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            MemberInfo member = null;
+            for (var current = runtime; current != null && member == null; current = current.BaseType)
+                member = current.GetMember(name, declared).FirstOrDefault(candidate => candidate switch
+                {
+                    FieldInfo field => field.IsStatic == isStatic && !field.IsPublic,
+                    PropertyInfo property => property.GetMethod is MethodInfo getter && getter.IsStatic == isStatic && !getter.IsPublic,
+                    MethodInfo method => method.IsStatic == isStatic && !method.IsPublic,
+                    _ => false,
+                });
+            if (member == null) return null;
+            var owner = member.DeclaringType;
+            var typeExpression = owner.IsVisible
+                ? "typeof(" + owner.FullName.Replace('+', '.') + ")"
+                : $"Type.GetType(\"{owner.FullName}, {owner.Assembly.GetName().Name}\")";
+            var flags = "BindingFlags.NonPublic | BindingFlags." + (isStatic ? "Static" : "Instance");
+            var target = isStatic ? "null" : receiver;
+            return member switch
+            {
+                FieldInfo _ => $"{typeExpression}.GetField(\"{name}\", {flags}).GetValue({target})",
+                PropertyInfo _ => $"{typeExpression}.GetProperty(\"{name}\", {flags}).GetValue({target})",
+                _ => $"{typeExpression}.GetMethod(\"{name}\", {flags}).Invoke({target}, new object[] {{ ... }})",
+            };
+        }
+
+        private static IEnumerable<INamedTypeSymbol> FindTypes(INamespaceOrTypeSymbol scope, string name)
+        {
+            foreach (var member in scope.GetMembers())
+            {
+                if (member is INamedTypeSymbol type && type.Name == name) yield return type;
+                if (member is INamespaceOrTypeSymbol child)
+                    foreach (var match in FindTypes(child, name)) yield return match;
+            }
+        }
+
+        private static int Distance(string left, string right)
+        {
+            var row = Enumerable.Range(0, right.Length + 1).ToArray();
+            for (var i = 1; i <= left.Length; i++)
+            {
+                var diagonal = row[0]; row[0] = i;
+                for (var j = 1; j <= right.Length; j++)
+                {
+                    var previous = row[j];
+                    row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (left[i - 1] == right[j - 1] ? 0 : 1));
+                    diagonal = previous;
+                }
+            }
+            return row[right.Length];
         }
 
         private static JObject Run(MethodInfo method, object[] parameters)
         {
-            var capturedOutput = new StringBuilder();
-            var executingThreadId = Thread.CurrentThread.ManagedThreadId;
-
-            // Only lines logged by this thread are captured. The event fires for every source
-            // in the Editor, so without the check a snippet's output would be interleaved with
-            // whatever background work happened to log at the same moment.
-            void LogHandler(string message, string stackTrace, LogType logType)
-            {
-                if (Thread.CurrentThread.ManagedThreadId == executingThreadId)
-                {
-                    capturedOutput.AppendLine($"[{logType}] {message}");
-                }
-            }
-
-            Application.logMessageReceived += LogHandler;
-
-            object returnValue;
+            var execution = new SnippetExecution();
+            var previous = SnippetExecution.Current;
+            var previousContext = System.Threading.SynchronizationContext.Current;
+            SnippetExecution.Current = execution;
+            System.Threading.SynchronizationContext.SetSynchronizationContext(SnippetContext.Instance);
+            var deferred = false;
             try
             {
-                returnValue = method.Invoke(null, parameters);
+                var returnValue = method.Invoke(null, parameters);
+                if (returnValue is Task task)
+                {
+                    var flattened = Flatten(task, method.ReturnType == typeof(Task<object>));
+                    if (!flattened.IsCompleted)
+                    {
+                        execution.Observe(flattened, value => Result(value, execution));
+                        deferred = true;
+                        return new DeferredToolResult(execution.Item);
+                    }
+
+                    returnValue = flattened.GetAwaiter().GetResult();
+                }
+
+                return Result(returnValue, execution);
             }
-            catch (TargetInvocationException tie)
+            catch (Exception error)
             {
-                var inner = Unwrap(tie);
-                return new JObject { ["error"] = $"Runtime error: {inner.Message}" };
+                return RuntimeError(Unwrap(error), execution.Output);
             }
             finally
             {
-                Application.logMessageReceived -= LogHandler;
+                SnippetExecution.Current = previous;
+                System.Threading.SynchronizationContext.SetSynchronizationContext(previousContext);
+                if (!deferred)
+                {
+                    execution.Dispose();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Waits through Tasks the snippet returned. A fault in the wrapper is the snippet's own exception;
+        /// a returned Task that faults or is cancelled is handed back unread so the result can describe it.
+        /// </summary>
+        private static async Task<object> Flatten(Task task, bool wrapper)
+        {
+            var value = wrapper ? await (Task<object>)task : task;
+            while (value is Task inner)
+            {
+                try
+                {
+                    await inner;
+                }
+                catch
+                {
+                    return inner;
+                }
+
+                value = TaskValue(inner);
             }
 
+            return value;
+        }
+
+        internal static JObject RuntimeError(Exception error, string output) => Trim(new JObject
+        {
+            ["error"] = $"Runtime error: {Unwrap(error).Message}",
+            ["output"] = output,
+        });
+
+        private static JObject Result(object returnValue, SnippetExecution execution)
+        {
             var result = new JObject
             {
-                ["output"] = capturedOutput.ToString().TrimEnd(),
+                ["output"] = execution.Output,
             };
 
             var (token, note) = DescribeReturnValue(returnValue);
@@ -365,7 +628,13 @@ namespace McpCodeExecution
                 result["note"] = note;
             }
 
-            return result;
+            var unsaved = execution.ScenesUnsavedAfterSave();
+            if (unsaved.Length > 0)
+            {
+                result["unsavedScenes"] = new JArray(unsaved);
+            }
+
+            return Trim(result);
         }
 
         /// <summary>
@@ -402,30 +671,13 @@ namespace McpCodeExecution
                     return (null, null);
 
                 case Task task:
-                    // Waiting here would block the Editor main thread on a continuation that
-                    // may itself need that thread, which deadlocks the Editor outright.
-                    if (!task.IsCompleted)
-                    {
-                        return (null,
-                            "The snippet returned a Task that had not completed. Awaiting it would block the " +
-                            "Editor main thread, so its value was not read. Drive the work to completion inside " +
-                            "the snippet, or poll for the result from a later call.");
-                    }
-
+                    if (task.IsCanceled) return (null, "The returned Task was cancelled.");
                     if (task.IsFaulted)
                     {
-                        var inner = task.Exception?.GetBaseException();
-                        return (null, $"The returned Task faulted: {inner?.Message}");
+                        var inner = task.Exception.GetBaseException();
+                        return (null, $"The returned Task faulted: {inner.GetType().FullName}: {inner.Message}");
                     }
-
-                    var taskType = task.GetType();
-                    if (taskType.IsGenericType)
-                    {
-                        var value = taskType.GetProperty("Result")?.GetValue(task);
-                        return (Serialize(value), null);
-                    }
-
-                    return (null, "The snippet returned a completed Task with no value.");
+                    return DescribeReturnValue(TaskValue(task));
 
                 default:
                     return (Serialize(returnValue), null);
@@ -434,6 +686,19 @@ namespace McpCodeExecution
 
         private static JToken Serialize(object value)
         {
+            try
+            {
+                return SerializeValue(value, 0);
+            }
+            catch (Exception error)
+            {
+                return new JValue($"{value} (not serializable: {error.Message})");
+            }
+        }
+
+        private static JToken SerializeValue(object value, int depth)
+        {
+            if (depth > 32) throw new JsonSerializationException("nested more than 32 levels deep");
             if (value == null)
             {
                 return JValue.CreateNull();
@@ -446,12 +711,27 @@ namespace McpCodeExecution
 
             if (value is UnityEngine.Object unityObject)
             {
+                if (unityObject == null) return JValue.CreateNull();
                 // A live UnityEngine.Object serializes into an enormous, mostly useless graph.
                 return new JObject
                 {
                     ["name"] = unityObject.name,
                     ["type"] = unityObject.GetType().Name,
                 };
+            }
+
+            if (value is System.Collections.IEnumerable sequence && !(value is string) && !(value is System.Collections.IDictionary))
+            {
+                var items = new JArray();
+                long count = 0;
+                foreach (var item in sequence)
+                {
+                    if (count < 200) items.Add(SerializeValue(item, depth + 1));
+                    count++;
+                }
+                return count > 200
+                    ? new JObject { ["items"] = items, ["totalCount"] = count, ["truncated"] = true }
+                    : (JToken)items;
             }
 
             try

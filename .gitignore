@@ -6,6 +6,7 @@
 [Ll]ogs/
 [Uu]serSettings/
 *.csproj
+*.gen.csproj.meta
 *.sln
 *.user
 !isuzu-unity-cli/**/*.csproj

@@ -28,6 +28,9 @@ public sealed class EntryReport
 
     /// <summary>True for a config committed with the project, which never carries the token itself.</summary>
     public bool UsesPlaceholderToken { get; init; }
+
+    /// <summary>The tool groups the entry is narrowed to, which a repair keeps.</summary>
+    public string? Groups { get; init; }
 }
 
 public static class DoctorCommand
@@ -58,6 +61,7 @@ public static class DoctorCommand
         context.Out.WriteLine();
         context.Out.WriteLine("Skills");
         ReportSkills(agents, fix, context);
+        ReportDesktopExtension(context);
 
         context.Out.WriteLine();
         context.Out.WriteLine("MCP entries");
@@ -523,6 +527,54 @@ public static class DoctorCommand
         }
     }
 
+    private static void ReportDesktopExtension(CommandContext context)
+    {
+        var version = DesktopExtension.InstalledVersion();
+
+        if (version is null)
+        {
+            return;
+        }
+
+        var current = Program.Version();
+        context.Out.WriteLine();
+        context.Out.WriteLine("Claude Desktop extension");
+        context.Out.WriteLine($"  [installed] {version}: {DesktopExtension.Directory()}");
+
+        if (ReleaseCheck.IsNewer("v" + current, version))
+        {
+            context.Out.WriteLine($"    older than this CLI, and nothing updates it. Download {DesktopExtension.DownloadUrl("v" + current)}");
+            context.Out.WriteLine("    and open it to replace it; the project name you entered is kept.");
+        }
+    }
+
+    /// <summary>
+    /// Rewrites every installed skill that differs from the copy in this executable and says which.
+    /// Silent when none does.
+    /// </summary>
+    public static void RefreshStaleSkills(CommandContext context)
+    {
+        foreach (var directory in AgentCatalog.All()
+                     .Where(agent => agent.SkillsDirectory is not null)
+                     .Select(agent => agent.SkillsDirectory!)
+                     .Distinct(StringComparer.Ordinal))
+        {
+            if (!SkillInstaller.IsInstalled(directory) || !SkillInstaller.IsStale(directory))
+            {
+                continue;
+            }
+
+            try
+            {
+                context.Out.WriteLine($"  skill updated: {SkillInstaller.Install(directory)}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                context.Out.WriteLine($"  skill left stale: {SkillInstaller.DirectoryFor(directory)} ({e.Message})");
+            }
+        }
+    }
+
     private static void ReportSkills(IReadOnlyList<AgentTarget> agents, bool fix, CommandContext context)
     {
         var directories = agents
@@ -784,6 +836,7 @@ public static class DoctorCommand
             ConfigPath = agent.ConfigPath!,
             Status = Verdict(agent, entry.Url, entry.Authorization, descriptor, byToken, running, placeholder: false, out var repair),
             Repair = repair ? descriptor : null,
+            Groups = McpServerEntry.GroupsOf(entry.Url),
         });
     }
 
@@ -863,6 +916,7 @@ public static class DoctorCommand
             Status = Verdict(agent, url, authorization, descriptor, identified, running, placeholder, out var repair),
             Repair = repair ? descriptor : null,
             UsesPlaceholderToken = placeholder,
+            Groups = McpServerEntry.GroupsOf(url),
         };
     }
 
@@ -880,7 +934,7 @@ public static class DoctorCommand
             : running.FirstOrDefault(d => McpServerEntry.BearerFor(d) == authorization);
 
         byToken = tokenMatch is not null;
-        return tokenMatch ?? (url is null ? null : running.FirstOrDefault(d => d.McpUrlOrDefault == url));
+        return tokenMatch ?? (url is null ? null : running.FirstOrDefault(d => d.McpUrlOrDefault == McpServerEntry.Address(url)));
     }
 
     private static InstanceDescriptor? StdioTargetOf(JsonNode entry, IReadOnlyList<InstanceDescriptor> running)
@@ -925,7 +979,7 @@ public static class DoctorCommand
                 : "registered; its project is not running so it cannot be verified";
         }
 
-        if (url != descriptor.McpUrlOrDefault)
+        if (McpServerEntry.Address(url) != descriptor.McpUrlOrDefault)
         {
             repair = true;
             return $"stale: points at {url ?? "nothing"}, the Editor is at {descriptor.McpUrlOrDefault}";
@@ -956,7 +1010,7 @@ public static class DoctorCommand
         if (report.Agent.Format == ConfigFormat.Toml)
         {
             var existing = File.Exists(report.ConfigPath) ? File.ReadAllText(report.ConfigPath, Encoding.UTF8) : "";
-            var updated = TomlConfigEditor.Upsert(existing, McpServerEntry.TomlTableName(), McpServerEntry.TomlBody(descriptor));
+            var updated = TomlConfigEditor.Upsert(existing, McpServerEntry.TomlTableName(), McpServerEntry.TomlBody(descriptor, report.Groups));
             JsonConfigEditor.WriteText(report.ConfigPath, updated);
             return;
         }
@@ -965,8 +1019,8 @@ public static class DoctorCommand
 
         // A committed config keeps its placeholder; only the URL was ever wrong.
         var entry = report.UsesPlaceholderToken && report.Agent.Name != "vscode"
-            ? McpServerEntry.Http(descriptor.McpUrlOrDefault, McpServerEntry.EnvironmentTokenReference, includeType: true)
-            : McpServerEntry.For(report.Agent, descriptor, context.ExecutablePath);
+            ? McpServerEntry.Http(McpServerEntry.WithGroups(descriptor.McpUrlOrDefault, report.Groups), McpServerEntry.EnvironmentTokenReference, includeType: true)
+            : McpServerEntry.For(report.Agent, descriptor, context.ExecutablePath, report.Groups);
 
         JsonConfigEditor.Upsert(root, report.JsonPath!, entry);
 

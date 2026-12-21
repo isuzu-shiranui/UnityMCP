@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using IsuzuUnityCli.Cli;
 using IsuzuUnityCli.Discovery;
 using IsuzuUnityCli.Http;
+using UnityMCP.Editor.Core;
 
 namespace IsuzuUnityCli.Commands;
 
@@ -42,7 +43,7 @@ public static class CallCommand
                 2);
         }
 
-        var args = ToolArguments.Build(tool, parsed);
+        var args = ToolArguments.Build(tool, parsed, readStdin: () => context.In.ReadToEnd());
         var timeout = WaitSeconds(parsed.Option("wait-timeout"));
         var instance = context.ResolveInstance(parsed);
         var raw = parsed.HasFlag("raw");
@@ -94,7 +95,7 @@ public static class CallCommand
             {
                 return (await context.Client.PostAsync(instance, "/tools/" + tool, args, context.Cancellation), instance);
             }
-            catch (UnityError e) when ((e.Code is "server_stopped" or "ECONNREFUSED" or "ECONNTIMEOUT" || e.HttpStatus == 401)
+            catch (UnityError e) when ((ToolCallReplayPolicy.CanReplay(e.Code, hasJob: false) || e.HttpStatus == 401)
                 && since.Elapsed.TotalSeconds < ReloadGraceSeconds)
             {
                 await Task.Delay(Math.Max(retryIntervalMs, 1), context.Cancellation);
@@ -128,7 +129,20 @@ public static class CallCommand
         var outcome = await EditorPoller.Poll(
             context,
             instance,
-            (target, token) => context.Client.GetAsync(target, path, token),
+            async (target, token) =>
+            {
+                try
+                {
+                    return await context.Client.GetAsync(target, path, token, retry: false);
+                }
+                catch (UnityError error) when (error.HttpStatus is null
+                    || error.Code is "server_stopped" or "non_json" or "editor_exited")
+                {
+                    throw new UnityError("job_interrupted",
+                        $"Job {jobId} lost its server. The original call was not repeated; check its effects before repeating it.",
+                        409, error);
+                }
+            },
             envelope => envelope.IsError || Text((envelope.Result as JsonObject)?["status"]) != "running",
             envelope =>
             {
@@ -149,7 +163,9 @@ public static class CallCommand
                 ? $"job {jobId} could not be reached when the {Format(timeout)}s wait ran out. {outcome.Unreachable}"
                 : $"job {jobId} is still running after {Format(timeout)}s and keeps running in the Editor. "
                   + $"isuzu-unity-cli jobs {jobId} --wait picks it up again.");
-            return 4;
+            return outcome.Unreachable is not null
+                ? EditorHold.TimedOut
+                : EditorHold.Report(context, await EditorHold.Read(context, outcome.Instance));
         }
 
         var last = outcome.Last!;
@@ -212,7 +228,9 @@ public static class CallCommand
             context.Err.WriteLine(outcome.Unreachable is not null
                 ? $"The Editor could not be reached when the {Format(timeout)}s wait for play mode to {action} ran out. {outcome.Unreachable}"
                 : $"Play mode had not finished changing after {Format(timeout)}s. play_mode_status shows where it is.");
-            return 4;
+            return outcome.Unreachable is not null
+                ? EditorHold.TimedOut
+                : EditorHold.Report(context, await EditorHold.Read(context, outcome.Instance));
         }
 
         var last = outcome.Last!;

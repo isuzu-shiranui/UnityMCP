@@ -34,7 +34,12 @@ namespace UnityMCP.Editor.Tools
             "read the numbers with " +
             "inspect_read or reflect_read when a number would answer it. Name the object the " +
             "picture is about in 'focus' so a camera pointed somewhere else is refused rather " +
-            "than paid for.",
+            "than paid for. A 'game' or 'scene' capture renders the camera at the size asked for, " +
+            "and a size of another shape than the view is another frustum: culling, level of " +
+            "detail and anything the pipeline keeps per camera come out differently from what the " +
+            "view shows, so repeated captures at such a size are not comparable to it. Use " +
+            "render_at 'view' when the picture is evidence about the frame rather than a " +
+            "thumbnail.",
             Idempotency = McpIdempotency.Unsafe)]
         public static JObject CaptureScreenshot(
             [McpArg("view", "What to capture. 'game' and 'scene' render through the camera. " +
@@ -57,6 +62,20 @@ namespace UnityMCP.Editor.Tools
             [McpArg("camera", "Scene path of the camera to render 'game' through. Omit to use " +
                               "Camera.main, which is not necessarily the one you just made.")]
             string camera = null,
+            [McpArg("warmup_frames", "Editor frames to render the camera through before the " +
+                                     "capture, 0 to 300. Temporal anti-aliasing, auto exposure " +
+                                     "and other effects that converge over frames need these after " +
+                                     "a change or a domain reload; in edit mode nothing else renders " +
+                                     "the camera, so waiting alone does not converge them. Each " +
+                                     "frame renders at the size of the capture. Time.frameCount " +
+                                     "does not advance in edit mode, so an effect keyed on the " +
+                                     "frame number converges only in play mode.")]
+            int warmupFrames = 0,
+            [McpArg("render_at", "'capture' renders at the size asked for. 'view' renders at the " +
+                                 "size of the view the camera normally draws into and scales only " +
+                                 "the picture, so the frame is the one the view shows. 'game' and " +
+                                 "'scene' only.")]
+            string renderAt = "capture",
             [McpArg("focus", "Scene path of the object the picture is supposed to show. The call " +
                              "is refused when that object is outside what the camera sees, instead " +
                              "of returning a valid picture of somewhere else; otherwise the reply " +
@@ -72,7 +91,37 @@ namespace UnityMCP.Editor.Tools
                 ("height", height),
                 ("savePath", savePath),
                 ("camera", camera),
-                ("focus", focus));
+                ("focus", focus),
+                ("renderAt", renderAt));
+
+            if (warmupFrames < 0 || warmupFrames > ScreenshotCapture.MaxWarmupFrames)
+            {
+                throw new McpToolException(
+                    "invalid_params",
+                    $"'warmup_frames' takes 0 to {ScreenshotCapture.MaxWarmupFrames}; {warmupFrames} is outside that.");
+            }
+
+            if (warmupFrames > 0)
+            {
+                ScreenshotCapture.CameraShot? shot = null;
+
+                // Resolved now so a missing camera or an unusable size is refused in this reply,
+                // not after the frames have been spent.
+                if (view == "game" || view == "scene")
+                {
+                    shot = ScreenshotCapture.ResolveShot(
+                        view, maxSize, width, height, camera,
+                        ScreenshotCapture.RendersAtView(request), out var refusal);
+
+                    if (shot == null)
+                    {
+                        return new JObject { ["error"] = refusal };
+                    }
+                }
+
+                return new DeferredToolResult(FrameSequencer.Run(
+                    ScreenshotCapture.CaptureWarmed(request, shot, warmupFrames), "capture_screenshot"));
+            }
 
             if (!UnityEditor.ShaderUtil.anythingCompiling)
             {
@@ -92,10 +141,13 @@ namespace UnityMCP.Editor.Tools
             "Compile and run a C# snippet inside the Editor and return its value. The snippet is " +
             "placed in a method body, so use `return <expr>;` to surface a result; a using directive " +
             "is a compile error there. System, System.Collections, System.Collections.Generic, " +
-            "System.Linq, System.Threading.Tasks, UnityEngine and UnityEditor are already " +
+            "System.Linq, System.Reflection, System.Threading.Tasks, UnityEngine and UnityEditor are already " +
             "imported, so write only other types in full. Full Editor API access, " +
             "including destructive operations, so read before you write. " +
-            "Identical snippets are compiled once and reused.",
+            "Identical snippets are compiled once and reused; pass changing values through args " +
+            "(read as args[\"name\"]) so the snippet stays the same. Top-level await works: " +
+            "`await McpSnippet.Frames(n)` lets the Editor update n times (it does not wait for " +
+            "rendering to settle) and `await McpSnippet.Until(() => condition, seconds)` waits for a condition.",
             Idempotency = McpIdempotency.Unsafe)]
         public static JObject ExecuteCode(
             [McpArg("code", "C# statements to run. Use `return <expr>;` to return a value.")]
@@ -106,16 +158,25 @@ namespace UnityMCP.Editor.Tools
                 "request is assembled by hand — a shell heredoc, string concatenation — because " +
                 "backslashes and newlines in C# string literals are then easy to mangle, and the " +
                 "result is a compile error in generated source the caller never sees.")]
-            string codeBase64 = null)
+            string codeBase64 = null,
+            [McpArg("args", "Values for the snippet, read inside it as args[\"name\"] (a Newtonsoft JObject).")]
+            JObject args = null)
         {
             if (string.IsNullOrEmpty(code) && string.IsNullOrEmpty(codeBase64))
             {
                 throw new McpToolException("invalid_params", "Pass either 'code' or 'code_base64'.");
             }
 
-            return CodeExecutor.Execute(ToolArgs.Of(
+            var parameters = ToolArgs.Of(
                 ("code", code),
-                ("code_base64", codeBase64)));
+                ("code_base64", codeBase64));
+
+            if (args == null)
+            {
+                return CodeExecutor.Execute(parameters);
+            }
+
+            return CodeExecutor.Execute(CodeExecutor.ReadSnippet(parameters), args);
         }
 
         [McpTool(

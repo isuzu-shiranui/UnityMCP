@@ -1,5 +1,45 @@
 # Changelog
 
+## [Unreleased]
+
+## [4.5.0] - 2026-12-21
+
+### Added
+- `update` and `doctor` find an installed Claude Desktop extension and, when it is older, name the release's `isuzu-unity-cli.mcpb` to replace it with. Nothing else updates the CLI inside the extension.
+- `execute_code` supports top-level await, `await foreach`, `await using`, and per-execution `McpSnippet.Token`, `NextFrame()`, `Frames(n)` and `Until(condition, timeoutSeconds)` helpers. Frame waits count Editor updates; they do not guarantee rendering convergence.
+- `execute_code` takes `args`, read inside the snippet as `args["name"]`, so a snippet run again with other values stays the same text and is compiled once. The CLI passes them as `--args.<name> <value>`, and `call execute_code --file -` reads the snippet from standard input.
+- A compile error in a snippet carries a hint where the compiler knows more than its message: the signatures of members with a close name, the one type a missing name can mean, the text of an `[Obsolete]` attribute, and, for a private or internal member, the reflection call that reaches it. Snippets are compiled against public metadata, so such a member reads as missing rather than inaccessible.
+- `setup` takes `--group <g>[,<g>]` and registers the MCP server with `?group=` in its URL, or `--group` for a client on the stdio bridge. `doctor --fix` keeps the groups when it rewrites an entry. Codex loads every tool definition it is offered at the start of a session and carries them in every later request, so the README now recommends the skill alone for Claude Code and Codex.
+- `capture_screenshot` takes `warmup_frames`: it renders the camera once a frame for that many Editor frames before the capture. In edit mode nothing renders a camera unless a view repaints, so temporal anti-aliasing and auto exposure stayed where they were however long the caller waited, and agents took dozens of throwaway captures to converge them. `Time.frameCount` does not advance in edit mode, so an effect keyed on the frame number still converges only in play mode.
+- `capture_screenshot` and `render_capture_ab` take `render_at`. `view` renders at the size of the view the camera normally draws into and scales only the picture. A capture at a size of another shape is another frustum, and in one pipeline repeated captures at such a size differed from each other by 15-24% of their pixels against 1-1.5% at the view's shape.
+- `render_capture_ab` takes `change_code` and `restore_code` in place of `hide`, so the change it measures can be a material property, a light or a setting rather than only hiding objects. Both are compiled before the first capture, and `restore_code` runs after the last one, when the call is cancelled and when the domain reloads.
+- `render_profile_frame` reports each named marker's GPU time under `<name> (gpu)` beside its CPU time. The CPU time of a render pass only covers recording its commands. A marker that carried no GPU time is named in `silentGpu` rather than reported as zero.
+- `isuzu-unity-cli wait` returns once the Editor would answer a call: it is open, its server is back from a domain reload, it is not compiling or importing, and nothing holds its main thread. The step between starting Unity or changing a script and the next call was a guessed sleep or a loop over a call that fails until it does not, and neither notices a dialog. An Editor that is not open yet is waited for; several to choose from stops at once.
+- MCP tools `job_wait` and `job_cancel`. `job_wait` answers when the job ends, or after `timeout_seconds` (25 by default, 50 at most) with what holds the Editor, so a client without a shell no longer polls `job_status`. `job_cancel` stops a job that has not started and says so when it already has.
+- The MCP URL takes `exclude=<tool>[,<tool>]`, where `*` stands for any run of characters, and `readonly=1`, which leaves the tools published with `readOnlyHint`. Both take the tools out of `tools/list` and refuse them on `tools/call` with `tool_disabled`. `mcp-stdio` passes them as `--exclude` and `--read-only`. They keep a tool out of a model's hands and are not a security boundary: the same token still calls every tool over `/tools/<name>`.
+- `/health` reports `mainThread.blockedBy`: `dialog`, `call`, `progress`, `stalled` or null.
+- `play_mode_step` takes `until`, C# that returns a bool, evaluated before stepping and after every frame; stepping stops at the first true with `stopReason: until`. With `changes`, one call reproduces a state and returns how the watched values got there.
+
+### Changed
+- MCP and REST job cancellation report `cancelled_before_start`, `cancel_requested`, `already_started` or `already_finished`. Async snippets can catch cancellation and continue. Domain reload and server shutdown fail pending snippets with `execution_interrupted`; the CLI never replays those calls and ends a job wait when its server connection is lost.
+- On Windows with winget, the Settings window's Install button runs `winget install --id IsuzuShiranui.IsuzuUnityCli`, and Copy command copies it, so the CLI is updated and removed with winget. The install script is still named below it for a machine where winget does not work. A failed winget is not followed by the script, since winget also fails when the CLI is already installed or its agreement was declined.
+- `render_capture_ab` renders the camera once in each settle frame, so the noise and the change are measured across frames the pipeline actually rendered, and `settle_frames` goes up to 300.
+- A new `execute_code` snippet compiles in about 37 ms instead of 510 ms, measured against 4.4.2 on Unity 6000.5: a metadata reference is made once for each assembly and reused while the loaded assemblies stay the same, rather than rebuilt on every compile.
+- `execute_code` replies leave out empty fields of the envelope (`output`, `note` and the like); the return value is never trimmed. A compile error reports one error per line and three in all, followed by how many more there are.
+- `call execute_code --file -` reads standard input as UTF-8. It was read with the console code page, which garbled a non-ASCII snippet piped from a bash heredoc on a Japanese Windows.
+- `console_read_logs` reads the severities in `type` whatever their case, so `Error`, as the Console and `LogType` spell it, is no longer refused.
+- A wait that runs out says why in its exit code. `call`, `jobs --wait`, `verify` and `wait` exit 5 with `error [awaiting_dialog]` when a dialog is waiting for an answer and 6 with `error [editor_busy]` when the Editor is compiling, importing or inside another call; 4 is left for a wait with nothing visibly wrong. All three used to be 4, so a caller branching on the code could not tell slow work from an Editor that would not move until someone pressed a button. A script that checks for 4 alone should take 5 and 6 as a timeout too. `verify --raw` carries the same as `blockedBy`. The dialog is read from `/health`, so the codes also work against an older package.
+- A call that becomes a job over MCP, and the MCP instructions, name `job_wait` as the way to hear when it ends.
+- A group filter on the MCP URL keeps `job_wait` and `job_cancel` in the list beside `job_status`.
+
+### Fixed
+- The Claude Desktop extension `isuzu-unity-cli.mcpb` could not be installed: Claude Desktop refused it at preview with "Invalid comment length". `mcpb sign` appended the self-signature after the zip's end record without counting it in the record. The bundle is now unsigned, which Claude Desktop installs, and the release checks that nothing follows the end record.
+- A snippet that changed an object with `Undo.RecordObject` and then saved its scene left the scene unsaved. Unity writes a recorded change a few Editor updates after the snippet returns, and writing it marks the scene dirty again, after the snippet had read `isDirty` as false. Recorded changes are now written before a scene the snippet saves.
+- A change recorded after the snippet saved its scene left the scene looking saved. It is now marked dirty, and the reply names the scene in `unsavedScenes`.
+- `editor_dialog_press` could report a dialog pressed while it stayed open. The press now goes to the dialog as the notification its button sends, which does not need the dialog to be the active window, and the tool waits for the dialog to close; when it does not, the call fails with `dialog_still_open`.
+- `update` rewrites an agent skill left from an older CLI when winget or dotnet tool replaced the CLI. Only an update that installed the CLI itself did so before.
+- `System.Reflection` is imported in a snippet, so the reflection call a compile error suggests for a private member compiles as written.
+
 ## [4.4.2] - 2026-09-17
 
 ### Changed

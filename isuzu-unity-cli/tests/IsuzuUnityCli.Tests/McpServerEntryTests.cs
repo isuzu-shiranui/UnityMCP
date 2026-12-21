@@ -101,6 +101,21 @@ public sealed class McpServerEntryTests
     }
 
     [Fact]
+    public void GroupsGoInTheUrlOrTheBridgeArgumentsAndCanBeReadBack()
+    {
+        using var home = new TempHome();
+        var entry = McpServerEntry.For(AgentCatalog.Find("claude-code")!, Descriptor(), "exe", "code,diagnostics");
+
+        Assert.Equal("http://127.0.0.1:27186/mcp?group=code,diagnostics", entry["url"]!.GetValue<string>());
+        Assert.Equal("code,diagnostics", McpServerEntry.GroupsOf(entry["url"]!.GetValue<string>()));
+        Assert.Equal("http://127.0.0.1:27186/mcp", McpServerEntry.Address(entry["url"]!.GetValue<string>()));
+        Assert.Null(McpServerEntry.GroupsOf("http://127.0.0.1:27186/mcp"));
+        Assert.Equal(
+            new[] { "mcp-stdio", "--project", "P", "--group", "code" },
+            McpServerEntry.Stdio("exe", "P", "code")["args"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
+    [Fact]
     public void CursorGetsTheSameShapeWithoutTheTypeField()
     {
         using var home = new TempHome();

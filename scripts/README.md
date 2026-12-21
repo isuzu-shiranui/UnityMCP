@@ -50,7 +50,7 @@ output directory defaults to `dist/out`.
 
 Needs `node`, and fetches the mcpb command line tool with `npx` on each run, pinned to
 `@anthropic-ai/mcpb@2.1.2` so that a new release of that tool cannot break a release of this
-one. It validates the manifest, packs the bundle and signs it with a self-signed certificate.
+one. It validates the manifest and packs the bundle, unsigned; the script says why.
 
 The release runs this in the `release` job before `Create tag`, so a failure here aborts the
 run with nothing tagged and nothing published. The checksums are generated after it, so

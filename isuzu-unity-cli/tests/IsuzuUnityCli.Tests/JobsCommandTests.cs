@@ -142,6 +142,37 @@ public sealed class JobsCommandTests
         Assert.Contains("keeps running in the Editor", error.ToString());
     }
 
+    /// <summary>
+    /// A wait that ran out on a dialog is a different failure from one that ran out on slow work:
+    /// waiting again ends the second and never ends the first.
+    /// </summary>
+    [Fact]
+    public async Task GivingUpOnADialogExitsFiveAndNamesIt()
+    {
+        using var server = new FakeUnityServer()
+            .Default(200, Running("The Editor is showing a dialog"))
+            .Route("/health", 200, EditorHoldTests.Health("dialog", EditorHoldTests.SaveDialog));
+        var (context, _, error) = Context(server);
+
+        Assert.Equal(5, await Jobs(context, "j1", "--wait", "--timeout", "0.05"));
+        Assert.Contains("error [awaiting_dialog]", error.ToString());
+        Assert.Contains("Scene(s) Have Been Modified", error.ToString());
+        Assert.Contains("editor_dialog_press", error.ToString());
+    }
+
+    [Fact]
+    public async Task GivingUpOnABusyEditorExitsSix()
+    {
+        using var server = new FakeUnityServer()
+            .Default(200, Running("compiling"))
+            .Route("/health", 200, EditorHoldTests.Health("stalled", "null", stalledMs: 42000));
+        var (context, _, error) = Context(server);
+
+        Assert.Equal(6, await Jobs(context, "j1", "--wait", "--timeout", "0.05"));
+        Assert.Contains("error [editor_busy]", error.ToString());
+        Assert.Contains("42 s", error.ToString());
+    }
+
     [Fact]
     public async Task WaitingWithoutAnIdIsRefused()
     {

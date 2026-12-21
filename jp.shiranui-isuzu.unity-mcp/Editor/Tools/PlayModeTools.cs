@@ -96,6 +96,7 @@ namespace UnityMCP.Editor.Tools
             string[] animators = null,
             [McpArg("seconds", "Step until Time.time advances by this positive duration; alternative to count.")] double? seconds = null,
             [McpArg("max_frames", "Maximum stepped frames, 1 to 100000; default 2000.")] int maxFrames = 2000,
+            [McpArg("until", "C# that returns a bool, run as execute_code runs it before stepping and after every frame; stepping stops at the first true, with stopReason 'until'. An expression such as 'GameObject.Find(\"Boss\").GetComponent<Enemy>().health <= 0' is enough. Without count it steps up to max_frames. With changes, the reply holds every change up to that frame.")] string until = null,
             [McpArg("changes", "Record bare values after every frame for 1 to 20 paths. Multiple changes within one frame appear once. At most 200 changes per path; beyond that retain the first 199 and last and mark truncated.")] bool changes = false)
         {
             return PlayModeControl.Control(ToolArgs.Of(
@@ -104,6 +105,7 @@ namespace UnityMCP.Editor.Tools
                 ("seconds", seconds),
                 ("max_frames", maxFrames),
                 ("changes", changes),
+                ("until", until),
                 ("paths", paths == null ? null : new JArray(paths)),
                 ("animators", animators == null ? null : new JArray(animators))));
         }

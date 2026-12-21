@@ -31,6 +31,21 @@ public static class SetupCommand
         }
 
         var scope = parsed.Option("scope") ?? "user";
+        var groups = parsed.Option("group");
+
+        if (groups is not null)
+        {
+            var names = groups.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var unknown = names.Where(name => !McpServerEntry.Groups.Contains(name, StringComparer.Ordinal)).ToList();
+
+            if (names.Length == 0 || unknown.Count > 0)
+            {
+                context.Err.WriteLine($"Unknown group '{string.Join(",", unknown)}'. Known: {string.Join(", ", McpServerEntry.Groups)}");
+                return 1;
+            }
+
+            groups = string.Join(",", names);
+        }
 
         if (scope is not ("user" or "project"))
         {
@@ -43,6 +58,7 @@ public static class SetupCommand
         // detect Cursor does not start registering servers everywhere.
         var explicitAgents = parsed.Option("agent") is not null || parsed.Option("client") is not null;
         var wantsMcp = parsed.HasFlag("mcp")
+            || groups is not null
             || scope == "project"
             || (explicitAgents && chosen.Any(agent => !SkillCapableAgents.Contains(agent.Name, StringComparer.Ordinal)));
 
@@ -75,7 +91,7 @@ public static class SetupCommand
 
             if (wantsMcp && descriptor is not null)
             {
-                var outcome = Register(agent, descriptor, projectRoot, scope, context);
+                var outcome = Register(agent, descriptor, projectRoot, scope, groups, context);
 
                 registered |= outcome == McpRegistration.Written;
                 failed |= outcome == McpRegistration.Failed;
@@ -132,6 +148,7 @@ public static class SetupCommand
         InstanceDescriptor descriptor,
         string projectRoot,
         string scope,
+        string? groups,
         CommandContext context)
     {
         if (scope == "project")
@@ -142,7 +159,7 @@ public static class SetupCommand
                 return McpRegistration.Skipped;
             }
 
-            return WriteProjectScope(agent, descriptor, projectRoot, context);
+            return WriteProjectScope(agent, descriptor, projectRoot, groups, context);
         }
 
         var configPath = agent.ConfigPathFor(projectRoot);
@@ -158,7 +175,7 @@ public static class SetupCommand
             if (agent.Format == ConfigFormat.Toml)
             {
                 var existing = File.Exists(configPath) ? File.ReadAllText(configPath, Encoding.UTF8) : "";
-                var updated = TomlConfigEditor.Upsert(existing, McpServerEntry.TomlTableName(), McpServerEntry.TomlBody(descriptor));
+                var updated = TomlConfigEditor.Upsert(existing, McpServerEntry.TomlTableName(), McpServerEntry.TomlBody(descriptor, groups));
                 var directory = Path.GetDirectoryName(configPath);
 
                 if (!string.IsNullOrEmpty(directory))
@@ -171,7 +188,7 @@ public static class SetupCommand
             else
             {
                 var root = JsonConfigEditor.Read(configPath);
-                JsonConfigEditor.Upsert(root, McpServerEntry.PathFor(agent, projectRoot), McpServerEntry.For(agent, descriptor, context.ExecutablePath));
+                JsonConfigEditor.Upsert(root, McpServerEntry.PathFor(agent, projectRoot), McpServerEntry.For(agent, descriptor, context.ExecutablePath, groups));
 
                 var superseded = McpServerEntry.SupersededClaudeCodePath(agent, projectRoot);
 
@@ -204,7 +221,7 @@ public static class SetupCommand
     /// Writes the repository's own <c>.mcp.json</c>, which is normally committed. The token goes
     /// in through the environment instead, so cloning the project does not hand it out.
     /// </summary>
-    private static McpRegistration WriteProjectScope(AgentTarget agent, InstanceDescriptor descriptor, string projectRoot, CommandContext context)
+    private static McpRegistration WriteProjectScope(AgentTarget agent, InstanceDescriptor descriptor, string projectRoot, string? groups, CommandContext context)
     {
         if (projectRoot.Length == 0)
         {
@@ -220,7 +237,7 @@ public static class SetupCommand
             JsonConfigEditor.Upsert(
                 root,
                 ["mcpServers", AgentCatalog.ServerName],
-                McpServerEntry.Http(descriptor.McpUrlOrDefault, McpServerEntry.EnvironmentTokenReference, includeType: true));
+                McpServerEntry.Http(McpServerEntry.WithGroups(descriptor.McpUrlOrDefault, groups), McpServerEntry.EnvironmentTokenReference, includeType: true));
 
             JsonConfigEditor.Write(configPath, root);
         }

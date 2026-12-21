@@ -242,6 +242,46 @@ public sealed class HousekeepingCommandTests
         Assert.Equal("Bearer " + rotated.Token, entry!["headers"]!["Authorization"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task SetupWithGroupNarrowsTheCodexEntryAndDoctorKeepsIt()
+    {
+        using var home = new TempHome();
+        var codex = home.MakeDirectory(".codex");
+        var project = home.MakeDirectory("Game");
+
+        var (setup, _, _) = Context(home, Descriptor(project));
+        Assert.Equal(0, await Program.Run(["setup", "--agent", "codex", "--group", "code"], setup));
+
+        var config = Path.Combine(codex, "config.toml");
+        Assert.Contains("url = \"http://127.0.0.1:27186/mcp?group=code\"", File.ReadAllText(config, Encoding.UTF8));
+
+        var (doctor, report, _) = Context(home, Descriptor(project));
+        Assert.Equal(0, await Program.Run(["doctor"], doctor));
+        // Only the entries: an older CLI the developer has on PATH reports itself as stale above them.
+        var entries = report.ToString();
+        Assert.DoesNotContain("stale", entries[entries.IndexOf("MCP entries", StringComparison.Ordinal)..]);
+
+        var moved = Descriptor(project, port: 27999);
+        var (fix, _, _) = Context(home, moved);
+        Assert.Equal(0, await Program.Run(["doctor", "--fix"], fix));
+
+        Assert.Contains("url = \"http://127.0.0.1:27999/mcp?group=code\"", File.ReadAllText(config, Encoding.UTF8));
+    }
+
+    [Fact]
+    public async Task SetupRefusesAGroupTheEditorDoesNotHave()
+    {
+        using var home = new TempHome();
+        home.MakeDirectory(".codex");
+        var project = home.MakeDirectory("Game");
+
+        var (context, _, error) = Context(home, Descriptor(project));
+
+        Assert.Equal(1, await Program.Run(["setup", "--agent", "codex", "--group", "code,scripting"], context));
+        Assert.Contains("Unknown group 'scripting'", error.ToString());
+        Assert.False(File.Exists(home.At(Path.Combine(".codex", "config.toml"))));
+    }
+
     /// <summary>
     /// A port is not a project. Once another project's Editor holds the port an entry names, its
     /// token written into that entry would hand the entry to the other project.

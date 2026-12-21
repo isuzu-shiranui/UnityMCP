@@ -99,7 +99,7 @@ The name must match exactly. The extension stays bound to the first project it c
 
 The bundle carries the Windows, macOS (Apple Silicon and Intel) and Linux executables. It needs no other runtime. The manifest declares `win32`, `darwin` and `linux` as supported platforms. Three points are worth knowing.
 
-- The bundle is self-signed. Claude Desktop logs a warning about an unsigned extension when it installs. The extension works regardless.
+- The bundle is unsigned. Claude Desktop logs a warning about an unsigned extension when it installs. The extension works regardless. The self-signed bundles up to 4.4.2 fail at preview in current Claude Desktop with "Invalid comment length".
 - Cowork cannot use local extensions.
 - The Microsoft Store build of Claude Desktop has a known issue where the .mcpb preview closes. If that happens, extract the .mcpb as a zip and point Settings > Extensions > Advanced settings > Install Unpacked Extension at the folder.
 
@@ -141,5 +141,7 @@ There are third-party tunnels as well, such as ngrok or cloudflared. Exposing th
 - GET and DELETE answer 405. A request with a foreign `Origin` answers 403.
 - There is no `tools/list_changed`. If a package change or a defined-tool change adds or removes tools, reconnect the client.
 - Append `?group=diagnostics,authoring` to the MCP URL and `tools/list` returns only those groups. Calls themselves are never filtered.
+- `?exclude=execute_code,asset_delete` takes the named tools out of the list and refuses calls to them. `*` stands for any run of characters, as in `exclude=execute_*,*_delete`. `?readonly=1` leaves only the tools that change nothing, the ones published with `readOnlyHint`. Unlike groups, these two apply to `tools/call` as well, so a name the model remembers from another session does not get through. Join them with `&` to combine them. On the stdio bridge they are `--exclude` and `--read-only`.
+- `exclude` and `readonly` are not a security boundary. The same token calls every tool directly over `/tools/<name>`. They keep a tool out of a model's hands, not out of a program's. A package at 4.4.2 or earlier ignores both and offers every tool.
 - Preferences > Tool groups writes it into the generated configuration for you, and shows how many tools the selection offers. For the stdio bridge it is `isuzu-unity-cli mcp-stdio --group diagnostics`.
 - **A client pays for every tool's description on every request.** All of them come to about 43,000 tokens; `diagnostics` alone is about 11,000.

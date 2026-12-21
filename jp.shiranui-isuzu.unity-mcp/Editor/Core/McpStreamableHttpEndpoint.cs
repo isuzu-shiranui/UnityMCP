@@ -45,8 +45,9 @@ namespace UnityMCP.Editor.Core
             "render_ shader_ material_ reflect_ gpu_ test_ build_ project_ editor_ menu_ capture_ execute_ job_ input_ definitions_.\n" +
             "Read console_read_logs before adding instrumentation. Prefer specific tools; execute_code is a last resort and cannot be undone.\n" +
             "Tools depend on installed packages (including Timeline/Recorder). If tools disappear after package changes or reload, reconnect to refresh the list.\n" +
-            "When a call returns a job id, fetch job_status, or run isuzu-unity-cli jobs <id> --wait in a background " +
-            "shell to be told when it ends. Do not repeat the call: the work is still running.";
+            "When a call returns a job id, call job_wait with it: it answers when the job ends, so there is nothing to poll. " +
+            "job_status reads it without waiting and job_cancel stops one that has not started. " +
+            "Do not repeat the call: the work is still running.";
 
         private readonly Func<ToolCatalog> catalog;
         private readonly Func<McpToolDescriptor, JObject, ToolCallOutcome> run;
@@ -75,18 +76,30 @@ namespace UnityMCP.Editor.Core
         /// <param name="body">The request body, or null.</param>
         /// <param name="groupQuery">
         /// The <c>group</c> query parameter, a comma-separated list that limits <c>tools/list</c> to
-        /// those groups. Null or empty lists every tool. <c>tools/call</c> is not limited.
+        /// those groups. Null or empty lists every tool. <c>tools/call</c> is not limited by it.
         /// </param>
-        public EndpointResponse Handle(string httpMethod, IReadOnlyDictionary<string, string> headers, string body, string groupQuery = null)
+        /// <param name="excludeQuery">
+        /// The <c>exclude</c> query parameter, a comma-separated list of tool names, each of which
+        /// may use <c>*</c>. Those tools are neither listed nor callable on this connection.
+        /// </param>
+        /// <param name="readOnlyQuery">
+        /// The <c>readonly</c> query parameter. <c>1</c> leaves only the tools published with
+        /// <c>readOnlyHint</c>, for listing and for calling.
+        /// </param>
+        public EndpointResponse Handle(
+            string httpMethod,
+            IReadOnlyDictionary<string, string> headers,
+            string body,
+            string groupQuery = null,
+            string excludeQuery = null,
+            string readOnlyQuery = null)
         {
             headers ??= new Dictionary<string, string>();
 
-            var groups = McpToolGroups.Parse(groupQuery, out var unknownGroups);
-            if (unknownGroups.Count > 0)
+            var filter = McpToolFilter.Parse(groupQuery, excludeQuery, readOnlyQuery, out var filterError);
+            if (filterError != null)
             {
-                return EndpointResponse.Plain(
-                    400,
-                    $"Unknown tool group '{unknownGroups[0]}'. Known: {string.Join(", ", McpToolGroups.Known)}.");
+                return EndpointResponse.Plain(400, filterError);
             }
 
             if (!string.Equals(httpMethod, "POST", StringComparison.OrdinalIgnoreCase))
@@ -169,10 +182,10 @@ namespace UnityMCP.Editor.Core
                     return EndpointResponse.Json(200, RpcResult(id, new JObject()));
 
                 case "tools/list":
-                    return this.ListTools(id, groups);
+                    return this.ListTools(id, filter);
 
                 case "tools/call":
-                    return this.CallTool(id, parameters);
+                    return this.CallTool(id, parameters, filter);
 
                 default:
                     return EndpointResponse.Json(200, RpcError(id, -32601, $"Method not found: {method}"));
@@ -210,18 +223,18 @@ namespace UnityMCP.Editor.Core
         /// The list is the one response a client sends on every connect, so it is written from the
         /// catalog's cached UTF-8 around the request id. Only the id is rendered per request.
         /// </summary>
-        private EndpointResponse ListTools(JToken id, IReadOnlyList<string> groups)
+        private EndpointResponse ListTools(JToken id, McpToolFilter filter)
         {
             return EndpointResponse.Raw(
                 200,
                 ListToolsPrefix,
                 System.Text.Encoding.UTF8.GetBytes(id.ToString(Formatting.None)),
                 ListToolsMiddle,
-                this.catalog().ToolsArrayUtf8(groups, mcpShape: true),
+                this.catalog().McpToolsArrayUtf8(filter),
                 ListToolsSuffix);
         }
 
-        private EndpointResponse CallTool(JToken id, JObject parameters)
+        private EndpointResponse CallTool(JToken id, JObject parameters, McpToolFilter filter)
         {
             if (parameters["arguments"] != null && parameters["arguments"] is not JObject)
             {
@@ -240,6 +253,12 @@ namespace UnityMCP.Editor.Core
             {
                 return EndpointResponse.Json(200, RpcResult(id, ToolError(
                     $"No tool named '{name}'. The tool set may have changed since tools/list; reconnect to refresh it.")));
+            }
+
+            var turnedOff = filter.Refusal(descriptor.Name, descriptor.Idempotency == McpIdempotency.Safe);
+            if (turnedOff != null)
+            {
+                return EndpointResponse.Json(200, RpcResult(id, ToolError($"Error [tool_disabled]: {turnedOff}")));
             }
 
             var arguments = parameters["arguments"] as JObject ?? new JObject();
@@ -285,9 +304,9 @@ namespace UnityMCP.Editor.Core
                 default:
                     var text =
                         $"Still running on the Editor main thread as job {outcome.JobId}. " +
-                        $"Call job_status with job_id \"{outcome.JobId}\" to fetch the result, or run " +
-                        $"`isuzu-unity-cli jobs {outcome.JobId} --wait` in a background shell to be told when it ends; " +
-                        "a request sent to this endpoint by hand is refused without its token. " +
+                        $"Call job_wait with job_id \"{outcome.JobId}\": it answers when the job ends, so there is " +
+                        "nothing to poll. job_status reads it without waiting. A request sent to this endpoint by " +
+                        "hand is refused without its token. " +
                         "Do not retry this call; the work is in progress and retrying would run it twice.";
 
                     var notice = this.runningNotice?.Invoke();
@@ -306,13 +325,13 @@ namespace UnityMCP.Editor.Core
 
         /// <summary>The tool whose declared limit a reply is held to.</summary>
         /// <remarks>
-        /// job_status answers with another tool's result and declares no limit of its own. Held to
+        /// job_status and job_wait answer with another tool's result and declare no limit of their own. Held to
         /// its own, a result its tool would have had refused inline goes out at any size once the
         /// call runs long enough to become a job.
         /// </remarks>
         private McpToolDescriptor SizedBy(McpToolDescriptor descriptor, JObject result)
         {
-            return descriptor.Name == "job_status"
+            return descriptor.Name is "job_status" or "job_wait"
                    && result["label"] is JValue label
                    && label.Type == JTokenType.String
                    && this.catalog().TryGet(label.Value<string>(), out var original)

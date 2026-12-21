@@ -113,6 +113,28 @@ namespace UnityMCP.Editor.Core
         }
 
         /// <summary>
+        /// The same judgement as <see cref="RunningNotice"/>, as one word for a caller that
+        /// branches rather than reads: <c>dialog</c> for a question waiting on an answer,
+        /// <c>call</c> for Unity's busy window over the caller's own call, <c>progress</c> for a
+        /// progress window, <c>stalled</c> for a main thread away with nothing visible, and null
+        /// when nothing holds it.
+        /// </summary>
+        public static string BlockedBy(EditorDialogs.DialogInfo dialog, long stalledMs)
+        {
+            if (dialog != null)
+            {
+                if (IsRunningYourCall(dialog))
+                {
+                    return "call";
+                }
+
+                return IsProgress(dialog) ? "progress" : "dialog";
+            }
+
+            return stalledMs > ReportThresholdMs ? "stalled" : null;
+        }
+
+        /// <summary>
         /// Whether this is Unity's own progress window rather than a question.
         /// </summary>
         /// <remarks>

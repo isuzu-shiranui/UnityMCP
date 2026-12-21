@@ -7,7 +7,7 @@ using UnityMCP.Editor.Core;
 namespace UnityMCP.Editor.Tests
 {
     /// <summary>
-    /// The pieces of dialog handling that need no dialog: how a button text is matched, what the
+    /// Dialog handling: pressing a real dialog's button, how a button text is matched, what the
     /// running-call notice says, and when a quiet main thread counts as stalled.
     /// </summary>
     [TestFixture]
@@ -38,12 +38,73 @@ namespace UnityMCP.Editor.Tests
         }
 
         [Test]
-        public void PressingAnUnknownHandleIsFalse()
+        public void PressingAnUnknownHandleFindsNoDialog()
         {
-            Assert.That(EditorDialogs.Press("0", "Cancel"), Is.False);
-            Assert.That(EditorDialogs.Press("not-a-number", "Cancel"), Is.False);
-            Assert.That(EditorDialogs.Press("1", "Cancel"), Is.False);
+            Assert.That(EditorDialogs.Press("0", "Cancel"), Is.EqualTo(EditorDialogs.PressOutcome.NoDialog));
+            Assert.That(EditorDialogs.Press("not-a-number", "Cancel"), Is.EqualTo(EditorDialogs.PressOutcome.NoDialog));
+            Assert.That(EditorDialogs.Press("1", "Cancel"), Is.EqualTo(EditorDialogs.PressOutcome.NoDialog));
         }
+
+        // A message box's buttons are worded in the Windows display language, so they are picked by position.
+        [TestCase(1, 2)]
+        [TestCase(0, 1)]
+        public void PressingAButtonClosesTheDialogWithThatAnswer(int button, int answer)
+        {
+            if (!EditorDialogs.IsSupported)
+            {
+                Assert.Ignore("Dialogs are Windows windows.");
+            }
+
+            var title = "McpPressTest " + System.Guid.NewGuid().ToString("N");
+            var result = 0;
+            var thread = new System.Threading.Thread(() => result = MessageBox(System.IntPtr.Zero, "body", title, MbOkCancel)) { IsBackground = true };
+            thread.Start();
+            try
+            {
+                var dialog = WaitForDialog(title);
+
+                Assert.That(EditorDialogs.Press(dialog.Handle, "Nope"), Is.EqualTo(EditorDialogs.PressOutcome.NoButton));
+                Assert.That(dialog.Buttons, Has.Length.EqualTo(2));
+                Assert.That(EditorDialogs.Press(dialog.Handle, dialog.Buttons[button]), Is.EqualTo(EditorDialogs.PressOutcome.Closed));
+                Assert.That(thread.Join(5000), Is.True);
+                Assert.That(result, Is.EqualTo(answer));
+            }
+            finally
+            {
+                foreach (var left in EditorDialogs.List())
+                {
+                    if (left.Title == title && left.Buttons.Length > 0)
+                    {
+                        EditorDialogs.Press(left.Handle, left.Buttons[left.Buttons.Length - 1]);
+                    }
+                }
+            }
+        }
+
+        private static EditorDialogs.DialogInfo WaitForDialog(string title)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 5000)
+            {
+                foreach (var dialog in EditorDialogs.List())
+                {
+                    if (dialog.Title == title)
+                    {
+                        return dialog;
+                    }
+                }
+
+                System.Threading.Thread.Sleep(50);
+            }
+
+            Assert.Fail($"The dialog \"{title}\" never appeared.");
+            return null;
+        }
+
+        private const uint MbOkCancel = 0x00000001;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int MessageBox(System.IntPtr owner, string text, string caption, uint type);
 
         [TestCase("&Cancel", "Cancel")]
         [TestCase("&Cancel", "cancel")]
@@ -159,6 +220,31 @@ namespace UnityMCP.Editor.Tests
             Assert.That(
                 MainThreadWatch.RunningNotice(SaveDialog(), 0),
                 Does.Contain("use editor_dialog_press or answer it in the Editor"));
+        }
+
+        [Test]
+        public void BlockedByNamesTheKindInOneWord()
+        {
+            var busy = new EditorDialogs.DialogInfo
+            {
+                Title = "Hold on (busy for 19:30)...",
+                Message = "Waiting for Unity's code to finish executing. Application.Message",
+                Buttons = new[] { "Cancel", "Skip Transcoding" },
+            };
+            var progress = new EditorDialogs.DialogInfo
+            {
+                Title = "Running managed callbacks",
+                Message = string.Empty,
+                Buttons = new[] { "Cancel", "Skip Transcoding" },
+            };
+
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 0), Is.EqualTo("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 30_000), Is.EqualTo("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(busy, 0), Is.EqualTo("call"));
+            Assert.That(MainThreadWatch.BlockedBy(progress, 0), Is.EqualTo("progress"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 7400), Is.EqualTo("stalled"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 5000), Is.Null);
+            Assert.That(MainThreadWatch.BlockedBy(null, 0), Is.Null);
         }
 
         [Test]

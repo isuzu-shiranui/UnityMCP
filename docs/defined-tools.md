@@ -35,13 +35,13 @@ C# をコンパイルせずに JSON ファイル 1 つでツールを追加す�
 }
 ```
 
-`path` の先頭セグメントには、通常の型名に加えてルート記法が使えます。使えるのは `@type:Ns.Type`、`@scene:/Canvas/Button[1]`、`@id:<instanceId>`、`@selection`、`@sceneview:camera` です。`@type:` を付けずに裸の型名を書いても、従来どおり通ります。`@scene:` はシーン階層のパスで、次のセグメントがコンポーネント型名なら、そのコンポーネントに解決します。
+`path` の先頭セグメントには、通常の型名に加えてルート記法が使えます。使えるのは `@type:Ns.Type`、`@scene:/Canvas/Button[1]`、`@id:<instanceId>`、`@selection`、`@sceneview:camera` です。`@type:` を付けずに裸の型名を書いても、従来どおり通ります。`@scene:` はシーンヒエラルキーのパスで、次のセグメントがコンポーネント型名なら、そのコンポーネントに解決します。
 
 先頭セグメントより後は、`reflect_read` と同じ規則でメンバーをたどります。
 
-`{input}` は呼び出し時の文字列置換です。置換されるのは `reads[].path` と `steps[].arguments` の文字列値だけです。それ以外のフィールドに書いても置換されず、エラーにもなりません。
+`{input}` はコール時の文字列置換です。置換されるのは `reads[].path` と `steps[].arguments` の文字列値だけです。それ以外のフィールドに書いても置換されず、エラーにもなりません。
 
-`mode` が `changes` のときは、前回呼び出しからの差分だけを返します。初回とドメインリロード直後、そして定義ファイルの変更後は、全件を `baseline: true` 付きで返します。
+`mode` が `changes` のときは、前回コールからの差分だけを返します。初回とドメインリロード直後、そして定義ファイルの変更後は、全件を `baseline: true` 付きで返します。
 
 結果の形は `{reads: {id: {path, type, value}}, mode, changed: [id, …], baseline?: true}` です。読めなかった read は、その id だけ `{path, error}` になります。選択が無い場合やオブジェクトが消えた場合が、これに当たります。他の read は通常どおり返ります。
 
@@ -63,11 +63,11 @@ C# ファイル 1 本です。
 
 `file` は絶対パスか、定義ファイルからの相対パスです。スニペットは引数を `JObject args` として受け取ります。
 
-呼び出しのたびに `.cs` を読んで、ラップ済みソースをハッシュします。そのため `.cs` を直接編集すれば、定義の再読み込みなしで次の呼び出しへ反映されます。
+コールのたびに `.cs` を読んで、ラップ済みソースをハッシュします。そのため `.cs` を直接編集すれば、定義の再読み込みなしで次のコールへ反映されます。
 
 内容の異なるスクリプトは、それぞれ新しいアセンブリとしてコンパイルされます。`execute_code` と同じく、次のドメインリロードまでアンロードされません。編集を繰り返すたびに、アセンブリが増えます。
 
-`.cs` にコンパイルエラーがあると、呼び出しは `script_compile_error`（HTTP 400）で失敗します。そのときエラー内容を返します。
+`.cs` にコンパイルエラーがあると、コールは `script_compile_error`（HTTP 400）で失敗します。そのときエラー内容を返します。
 
 ## sequence
 
@@ -108,13 +108,13 @@ destructive なステップを 1 つでも含む `sequence` は、それ自体�
 | `destructive` | `false`（destructive なステップを含む `sequence` は `true`） | `true` なら `confirm` / `dry_run` が属性ツールと同じ形で注入される。destructive なステップを含む `sequence` に `false` を書くとロード時にエラー |
 | `undoGroup` | なし | `sequence` にだけ指定でき、`mainThread: true` が前提 |
 | `alwaysLoad` | `false` | ツール検索の裏に隠さず常にロード済みにする |
-| `maxResultSizeChars` | `0`（クライアントの既定のまま） | MCP で返す応答の上限（文字数）。超えた応答は切り詰めずにエラーとして返します |
+| `maxResultSizeChars` | `0`（クライアントの既定のまま） | MCP で返すレスポンスの上限（文字数）。超えたレスポンスは切り詰めずにエラーとして返します |
 | `inputs` | なし | 名前 → `{type, description, required?, default?, enum?}`。`type` は `string` / `integer` / `number` / `boolean` / `object` / `array` |
 | `examples` | なし | 引数オブジェクトの実例（JSON オブジェクトか JSON 文字列の配列） |
 
 未知のキーは、トップレベルでも `inputs` / `reads` / `steps` の各要素でもエラーになります。誤字を黙って通さないためです。`script` の `file` が存在しない場合も、ロード時にエラーになります。
 
-`inputs` に宣言した `type` と `enum` は、呼び出し時に検査されます。合わない引数は `invalid_params` で拒否されます。
+`inputs` に宣言した `type` と `enum` は、コール時に検査されます。合わない引数は `invalid_params` で拒否されます。
 
 ## 再読み込み
 

@@ -1,6 +1,6 @@
 # アーキテクチャ
 
-CLI と MCP クライアントが Editor へ届く経路、Editor 側の主要クラス、設定、テストの実行方法を説明します。[README に戻る](../README.md)
+CLI と MCP クライアントから Editor への接続フロー、Editor 側の主要クラス、設定、テストの実行方法を説明します。[README に戻る](../README.md)
 
 ## 全体像
 
@@ -26,7 +26,7 @@ AI エージェント                     MCP クライアント              Cl
 - ツール定義は Editor 側の 1 箇所だけです。C# の static メソッドに `[McpTool]` を付けると、シグネチャから JSON Schema が生成されます。生成されたツールは CLI と MCP の両方に配信されます。
 - MCP は Editor 自身が配信します。別プロセスの MCP サーバーはありません。
 - `MainThread = false` を宣言したツールと `/health` / `/jobs` / `/tools` はワーカースレッドで応答します。Editor がメインスレッドで固まっている最中でも状態を確認できます。
-- 数秒で終わらない呼び出しは job ID を返します。タイムアウトを返しつつ裏で実行を続けることはありません。`job_status` ツールが結果の取得を担当します。
+- 数秒で終わらないコールは job ID を返します。タイムアウトを返しつつ裏で実行を続けることはありません。`job_wait` ツールが終わりを待って結果を返し、`job_status` は待たずに状態を読みます。
 - ポートはプロジェクトのパスから 27200〜27999 の範囲に決まるので、Editor を再起動しても URL が変わりません。
 - 全リクエストに bearer token が必要です。
 
@@ -38,7 +38,7 @@ MCP エンドポイントも CLI の `/tools/<name>` も、同じ `ToolCatalog` 
 
 `McpMainThreadDispatcher` が、ワーカースレッドから Editor メインスレッドへ処理を渡します。キューからの取り出しだけをロックし、実行はロックの外で行います。そのため、遅い処理が他のリクエストの受付を止めません。開始前のジョブは確実に中止できます。
 
-フォーカスの無い Editor は、メインループを約 100 ms 間隔でしか回しません。サーバーは要求が待っている間だけ Editor を起こすので、通常は数 ms で処理されます。`/health` の `loopWaker` が `on-demand` / `always` / `unavailable` のどれかを示します。
+フォーカスの無い Editor は、メインループを約 100 ms 間隔でしか回しません。サーバーはリクエストが待っている間だけ Editor を起こすので、通常は数 ms で処理されます。`/health` の `loopWaker` が `on-demand` / `always` / `unavailable` のどれかを示します。
 
 ### `[McpTool]` の属性
 
@@ -47,10 +47,10 @@ MCP エンドポイントも CLI の `/tools/<name>` も、同じ `ToolCatalog` 
 | `Idempotency` | `Unsafe` | 接続失敗時に自動リトライしてよいか。読み取り専用なら `Safe` |
 | `MainThread` | `true` | Editor メインスレッドが必要か。`false` なら Editor が固まっていても応答できる（Unity API を触らないツール限定） |
 | `Destructive` | `false` | `true` なら `confirm: true` が無いと実行せず、`dry_run` に対応 |
-| `UndoGroup` | `null` | 設定すると呼び出し 1 回が Undo 1 操作にまとまる |
-| `Examples` | なし | ツールと一緒に公開する呼び出し例。モデルが引数を決める前に読みます |
+| `UndoGroup` | `null` | 設定するとコール 1 回が Undo 1 操作にまとまる |
+| `Examples` | なし | ツールと一緒に公開するコール例。モデルが引数を決める前に読みます |
 | `AlwaysLoad` | `false` | ツール検索を経ずに常に文脈へ載せます。ほぼ毎回のセッションが最初に使うツールにだけ付けてください |
-| `MaxResultSizeChars` | `0`（上限なし） | MCP で返す応答の上限（文字数）。超えた応答は切り詰めずにエラーとして返します |
+| `MaxResultSizeChars` | `0`（上限なし） | MCP で返すレスポンスの上限（文字数）。超えたレスポンスは切り詰めずにエラーとして返します |
 | `Group` | 名前の接頭辞から | `tools/list` が絞り込みに使うグループ。接頭辞とグループが一致しないときに指定します |
 
 ツール名は `^[a-z][a-z0-9_]{0,63}$` です。説明文は、モデルがそのツールを選ぶ唯一の手がかりになります。何をするかだけでなく、どういうときに使うかを書いてください。
@@ -66,7 +66,7 @@ MCP エンドポイントも CLI の `/tools/<name>` も、同じ `ToolCatalog` 
 | `autoStartOnLaunch` | true | Editor 起動時にサーバーを開始 |
 | `syncWaitMs` | 3000 | この時間を超えた処理は job ID を返します |
 | `detailedLogs` | false | 各リクエストと起動・停止の各段階を Unity のコンソールに書きます。これらは `console_read_logs` の結果にも混ざるので、既定では出しません。警告とエラーは、この設定に関わらず出ます |
-| `keepEditorAwake` | false | フォーカスの無い Editor は約 100 ms 間隔でしか回りません。サーバーは要求が待っている間だけ Editor を起こします。これを有効にすると、セッション中ずっと起こし続けます（待機中の CPU を使います） |
+| `keepEditorAwake` | false | フォーカスの無い Editor は約 100 ms 間隔でしか回りません。サーバーはリクエストが待っている間だけ Editor を起こします。これを有効にすると、セッション中ずっと起こし続けます（待機中の CPU を使います） |
 | `uiLanguage` | 0 | Preferences ページの言語です。0 は Editor の言語に合わせ、1 は English、2 は 日本語 になります。ツールの説明文と CLI の出力は英語のままです |
 
 ## テスト

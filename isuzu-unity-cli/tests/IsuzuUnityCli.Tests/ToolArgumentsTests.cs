@@ -67,6 +67,26 @@ public sealed class ToolArgumentsTests
     }
 
     [Fact]
+    public void DashFileReadsTheSnippetFromStandardInput()
+    {
+        const string source = "return \"it's\";";
+        var parsed = ArgParser.Parse(["call", "execute_code", "--file", "-"]);
+        var args = ToolArguments.Build("execute_code", parsed, _ => throw new FileNotFoundException(), () => source);
+
+        Assert.Equal(source, Encoding.UTF8.GetString(Convert.FromBase64String(args["code_base64"]!.GetValue<string>())));
+    }
+
+    [Fact]
+    public void ArgsJsonArrivesAsAnObject()
+    {
+        var parsed = ArgParser.Parse(["call", "execute_code", "--code", "return args;", "--args", """{"path":"Assets/a.mat","value":0.5}"""]);
+        var args = ToolArguments.Build("execute_code", parsed);
+
+        Assert.Equal("Assets/a.mat", args["args"]!["path"]!.GetValue<string>());
+        Assert.Equal(0.5, args["args"]!["value"]!.GetValue<double>());
+    }
+
+    [Fact]
     public void FileIsPlainCodeForOtherTools()
     {
         var parsed = ArgParser.Parse(["call", "other", "--file", "snippet.cs"]);

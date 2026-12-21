@@ -31,7 +31,8 @@ takes long waits for its result.
 ## Template
 
 ```powershell
-function u { isuzu-unity-cli @args; if ($LASTEXITCODE) { throw "isuzu-unity-cli $args failed ($LASTEXITCODE)" } }
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+function u { $input | isuzu-unity-cli @args; if ($LASTEXITCODE) { throw "isuzu-unity-cli $args failed ($LASTEXITCODE)" } }
 try {
   u call play_mode_play
   u call ui_click --text Start
@@ -39,7 +40,8 @@ try {
 ```
 
 A failed call throws, so the calls after it do not run on a broken state, and `finally` leaves play
-mode. Without play mode, the `try`/`finally` is not needed.
+mode. Without play mode, the `try`/`finally` is not needed. `$OutputEncoding` keeps non-ASCII text
+intact when a snippet is piped in; Windows PowerShell 5.1 sends `?` in its place otherwise.
 
 ## Tasks
 
@@ -59,20 +61,35 @@ mode. Without play mode, the `try`/`finally` is not needed.
 | Add a script, then use it | one command: write the file, `u verify`, `u call gameobject_add_component --object_path /<name> --component_type <Class> --values.<field> <v>`, `u call scene_save`. A name without a leading `/` is looked up anywhere in the scene |
 | Why a camera does not draw an object | the second snippet below gives every usual cause in one call; fix the one it shows with `inspect_write`, then `u call scene_save` |
 | Exception in play mode | `u call play_mode_play`, `u call play_mode_step --count 150`, `u call console_read_logs --type error --stack_trace true --limit 5` |
-| A value while playing, or its value after each call that changes it | `u call play_mode_play --paused`, then `u call play_mode_step --seconds 3 --changes --paths '@scene:/<object>/<Component>/<field>'`: `changes` lists `[frame, time, value]` each time the value changed, which is its value right after the code that changed it. No breakpoints or source reading needed |
+| A value while playing, or its value after each call that changes it | `u call play_mode_play --paused`, then `u call play_mode_step --seconds 3 --changes --paths '@scene:/<object>/<Component>/<field>'`: `changes` lists `[frame, time, value]` each time the value changed, which is its value right after the code that changed it. No breakpoints or source reading needed. `--until '<C# bool>'` in place of `--seconds` stops at the first frame it is true |
 | Press a uGUI button | `u call ui_click --text <label>` (or `--object_path`): `textChanges` shows the text it changed |
 | Save the scene | `u call scene_save` |
+| Change something, let the Editor render, then read the result | one `execute_code` with `await McpSnippet.Frames(8);` between the change and the read |
+| Work that finishes over several Editor updates | one `execute_code`: start it, `await McpSnippet.Until(() => <done>, <seconds>);`, return the result |
 
 ## execute_code
+
+Pipe a snippet you run once with `--file -`. Save one you will run again with other values to a
+file, pass the values with `--args.<name> <value>` (read as `args["name"]`), and run it again with
+`--file <path>`: the command stays short and the snippet compiles once.
 
 ```powershell
 @'
 return McpSnippet.All<Light>(true)
     .Where(l => l.enabled && l.gameObject.activeInHierarchy)
     .Select(l => McpSnippet.PathOf(l.gameObject));
-'@ | Set-Content -Encoding UTF8 $env:TEMP\snippet.cs
-u call execute_code --file $env:TEMP\snippet.cs
+'@ | u call execute_code --file -
 ```
+
+```bash
+isuzu-unity-cli call execute_code --file - <<'EOF'
+return McpSnippet.All<Light>(true).Select(l => McpSnippet.PathOf(l.gameObject));
+EOF
+```
+
+One snippet does what a shell loop of calls would: find, change and check in one call, and return
+only what is wrong, such as `new { total = items.Length, failed = bad.Length, examples = bad.Take(5) }`.
+A `total` of 0 tells you the search found nothing.
 
 Why a camera does not draw an object (replace the two paths):
 
@@ -84,22 +101,26 @@ return new { cameraObjectActive = cam.gameObject.activeInHierarchy, cameraEnable
     objectActive = r.gameObject.activeInHierarchy, rendererEnabled = r.enabled, material = r.sharedMaterial ? r.sharedMaterial.name : null,
     cam.nearClipPlane, cam.farClipPlane, depth = cam.transform.InverseTransformPoint(r.bounds.center).z, halfDepth = r.bounds.extents.z,
     inFrustum = GeometryUtility.TestPlanesAABB(GeometryUtility.CalculateFrustumPlanes(cam), r.bounds) };
-'@ | Set-Content -Encoding UTF8 $env:TEMP\visible.cs
-u call execute_code --file $env:TEMP\visible.cs
+'@ | u call execute_code --file -
 ```
 
 - Statements with `return <value>`. `System`, `System.Linq`, `UnityEngine`, `UnityEditor` and both
   `SceneManagement` namespaces are imported. `McpSnippet` has `PathOf(go)`, `Find(path)`,
   `IdOf(obj)` and `All<T>(includeInactive)`.
-- Record scene edits with `Undo.RegisterCreatedObjectUndo` or `Undo.RecordObject`, then save with
-  `u call scene_save` rather than inside the snippet.
+- Record scene edits with `Undo.RegisterCreatedObjectUndo` or `Undo.RecordObject`, then save in the
+  snippet or with `u call scene_save`. `unsavedScenes` in a reply names a scene saved but changed since.
 - A compile error names the line and column in your snippet.
+- `await` works at the top level. `McpSnippet.Frames(n)` lets the Editor update n times and
+  `McpSnippet.Until(condition, seconds)` waits for a condition, so no sleep loop between calls is needed.
+- Private and internal members need reflection. When a snippet names one, the compile error gives
+  the reflection call that reaches it.
 
 ## Waiting for Unity
 
 | Waiting for | Do this |
 |---|---|
 | A job (an id from MCP, or exit code 4 here) | `isuzu-unity-cli jobs <id> --wait` in a background shell; it ends when the job does |
+| Unity to open, or to finish reloading | `isuzu-unity-cli wait` (add `--timeout 600` for a first import) |
 | Scripts to compile | `u verify` |
 | Assets or shaders edited outside Unity | `u call asset_reimport --path <path> --recursive true`, then the call that reads them |
 | Package Manager after a manifest change | No command waits for it: `package_resolve` answers before the resolve and the domain reload that follow. Say what you are waiting for and let the user tell you |
@@ -117,6 +138,8 @@ Editor.log belongs to whichever Editor started last.
 | `error [conflict]` | Several matches, or something covers the element you tried to click; the message names them |
 | `error [play_refused]` | Play mode did not start; `u verify` shows the compile errors |
 | exit code 4 | The wait ran out while the work continues; the message says how to pick it up |
+| exit code 5, `error [awaiting_dialog]` | A dialog needs an answer and waiting again never ends: `u call editor_dialog_list`, then `editor_dialog_press` |
+| exit code 6, `error [editor_busy]` | Compiling, importing, or inside another call; wait again |
 | `No running Unity Editor found` | Open the project in Unity first |
 
 More: `reference/tools.md` (tools by area), `reference/workflows.md` (dialogs, a stuck Editor,
