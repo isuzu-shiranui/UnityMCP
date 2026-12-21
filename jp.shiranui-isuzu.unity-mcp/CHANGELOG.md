@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [4.5.0] - 2026-12-21
+
 ### Added
 - `execute_code` supports top-level await, `await foreach`, `await using`, and per-execution `McpSnippet.Token`, `NextFrame()`, `Frames(n)` and `Until(condition, timeoutSeconds)` helpers. Frame waits count Editor updates; they do not guarantee rendering convergence.
 - `execute_code` takes `args`, read inside the snippet as `args["name"]`, so a snippet run again with other values stays the same text and is compiled once. The CLI passes them as `--args.<name> <value>`, and `call execute_code --file -` reads the snippet from standard input.
