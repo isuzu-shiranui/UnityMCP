@@ -216,6 +216,20 @@ public sealed class OpenCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task UnityClosingAfterItWasSeenEndsTheWait()
+    {
+        using var server = Editor().Route("/health", () =>
+        {
+            _alive = false;
+            return new ScriptedResponse(0, "") { Drop = true };
+        });
+        _onStart = () => _running.Add(Published(server));
+
+        Assert.Equal(1, await Open("6000.0.35f1", "--timeout", "30"));
+        Assert.Contains("closed before", _error.ToString());
+    }
+
+    [Fact]
     public async Task HeadlessThatDoesNotStartNamesTheCompileErrors()
     {
         _alive = false;

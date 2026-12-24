@@ -182,22 +182,27 @@ public sealed class CallCommandTests
         Assert.Empty(server.Requests);
     }
 
+    private static string CompiledAt(string? at) =>
+        $$$"""{"status":"success","result":{"isCompiling":false,"isUpdating":false,"completedAt":{{{(at is null ? "null" : $"\"{at}\"")}}},"succeeded":true}}""";
+
     [Fact]
     public async Task ARefreshThatCompilesNothingAnswersAtOnce()
     {
         using var server = new FakeUnityServer()
+            .Enqueue(200, CompiledAt("before"))
             .Enqueue(200, """{"status":"success","result":{"refreshed":true,"compiling":false}}""");
         var (context, output, _) = Context(server);
 
         Assert.Equal(0, await Call(context, "asset_refresh"));
         Assert.Contains("\"refreshed\":true", output.ToString());
-        Assert.Single(server.Requests);
+        Assert.Equal(["/tools/compile_status", "/tools/asset_refresh"], server.Requests.Select(request => request.Path));
     }
 
     [Fact]
     public async Task ARefreshWaitsOutTheCompileAndTheReloadItStarted()
     {
         using var server = new FakeUnityServer()
+            .Enqueue(200, CompiledAt("before"))
             .Enqueue(200, """{"status":"success","result":{"refreshed":true,"compiling":true}}""")
             .Enqueue(200, """{"status":"success","result":{"isCompiling":true,"isUpdating":false,"completedAt":null}}""")
             .EnqueueDrop()
@@ -213,6 +218,7 @@ public sealed class CallCommandTests
     public async Task ARefreshWhoseScriptsDoNotCompileFailsWithTheErrors()
     {
         using var server = new FakeUnityServer()
+            .Enqueue(200, CompiledAt("before"))
             .Enqueue(200, """{"status":"success","result":{"refreshed":true,"compiling":true}}""")
             .Enqueue(200, """{"status":"success","result":{"isCompiling":false,"isUpdating":false,"completedAt":"t","succeeded":false,"errorCount":1,"messages":[{"message":"CS1002"}]}}""");
         var (context, output, error) = Context(server);
@@ -223,18 +229,45 @@ public sealed class CallCommandTests
     }
 
     /// <summary>A long import becomes a job, and the reload after it takes the job away.</summary>
-    [Fact]
-    public async Task ARefreshWhoseJobIsLostToTheReloadIsNotRepeated()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefreshWhoseJobIsLostToTheReloadIsNotRepeated(bool serverIsBack)
     {
         using var server = new FakeUnityServer()
-            .Enqueue(200, """{"status":"success","result":{"state":"running","jobId":"j1"}}""")
-            .EnqueueDrop()
-            .Enqueue(200, """{"status":"success","result":{"isCompiling":false,"isUpdating":false,"completedAt":"t","succeeded":true}}""");
-        var (context, _, _) = Context(server);
+            .Enqueue(200, CompiledAt("before"))
+            .Enqueue(200, """{"status":"success","result":{"state":"running","jobId":"j1"}}""");
+        Lose(server, serverIsBack).Enqueue(200, CompiledAt("after"));
+        var (context, output, _) = Context(server);
 
         Assert.Equal(0, await Call(context, "asset_refresh"));
+        Assert.Contains("\"succeeded\":true", output.ToString());
         Assert.Single(server.Requests, request => request.Path == "/tools/asset_refresh");
     }
+
+    /// <summary>The status still describes the compile before the refresh, which says nothing about this one.</summary>
+    [Theory]
+    [InlineData("before", "before", false)]
+    [InlineData("before", "before", true)]
+    [InlineData(null, null, false)]
+    public async Task ALostRefreshDoesNotReportTheCompileBeforeIt(string? was, string? now, bool serverIsBack)
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, CompiledAt(was))
+            .Enqueue(200, """{"status":"success","result":{"state":"running","jobId":"j1"}}""");
+        Lose(server, serverIsBack).Enqueue(200, CompiledAt(now));
+        var (context, output, error) = Context(server);
+
+        Assert.Equal(1, await Call(context, "asset_refresh"));
+        Assert.DoesNotContain("succeeded", output.ToString());
+        Assert.Contains("job_interrupted", error.ToString());
+        Assert.Single(server.Requests, request => request.Path == "/tools/asset_refresh");
+    }
+
+    /// <summary>A poll meets the reload as a dropped connection, or comes after it to a server without the job.</summary>
+    private static FakeUnityServer Lose(FakeUnityServer server, bool serverIsBack) => serverIsBack
+        ? server.Enqueue(404, """{"status":"error","error":{"code":"job_not_found","message":"No such job."}}""")
+        : server.EnqueueDrop();
 
     /// <summary>A call the reloading server failed before running is sent again.</summary>
     /// <remarks>A compile or play mode change a moment earlier sets off that reload, so the next call in a chain met it.</remarks>

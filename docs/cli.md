@@ -181,7 +181,7 @@ Unity 自身の起動引数は、`--` の後に書くとそのまま渡されま
 isuzu-unity-cli open "/work/UnityProjects/MyGame" -- -desiredWorkerCount 2
 ```
 
-`open` の動作と食い違う `-projectPath`、`-createProject`、`-batchmode`、`-quit` と、`--headless` のときの `-logFile` は受け付けません。すでに開いている Editor には効きません。
+`open` の動作と競合する `-projectPath`、`-createProject`、`-batchmode`、`-quit` と、`--headless` を付けたときの `-logFile` は受け付けません。すでに開いている Editor には、これらの引数は適用されません。
 
 ### ヘッドレスで開く
 

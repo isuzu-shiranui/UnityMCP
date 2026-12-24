@@ -3,6 +3,8 @@ using System.Linq;
 
 using Newtonsoft.Json.Linq;
 
+using Unity.Collections.LowLevel.Unsafe;
+
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -232,21 +234,25 @@ namespace UnityMCP.Editor.Handlers
         /// back: white is the nearest surface, black the farthest, and pure black also means
         /// nothing was drawn there.
         /// </summary>
-        internal static JObject Shade(Texture2D depth, Camera camera, out Texture2D grey)
+        internal static unsafe JObject Shade(Texture2D depth, Camera camera, out Texture2D grey)
         {
-            var samples = depth.GetPixels();
+            // Read and written in place: GetPixels and SetPixels32 would each copy the whole picture.
+            var raw = depth.GetRawTextureData<float>();
+            var samples = (float*)NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(raw);
+            var count = raw.Length;
+            var orthographic = camera.orthographic;
             var reversed = SystemInfo.usesReversedZBuffer;
             var far = camera.farClipPlane;
             var near = camera.nearClipPlane;
 
-            var distances = new float[samples.Length];
+            var distances = new float[count];
             var nearest = float.MaxValue;
             var farthest = float.MinValue;
             var background = 0;
 
-            for (var i = 0; i < samples.Length; i++)
+            for (var i = 0; i < count; i++)
             {
-                var metres = Distance(samples[i].r, near, far, reversed, camera.orthographic);
+                var metres = Distance(samples[i], near, far, reversed, orthographic);
                 distances[i] = metres;
 
                 // The far plane is where the pipeline cleared to, not a surface it measured.
@@ -260,11 +266,12 @@ namespace UnityMCP.Editor.Handlers
                 farthest = Mathf.Max(farthest, metres);
             }
 
-            var hit = samples.Length - background;
+            var hit = count - background;
             var span = hit == 0 ? 0f : farthest - nearest;
-            var shaded = new Color32[samples.Length];
+            grey = new Texture2D(depth.width, depth.height, TextureFormat.RGBA32, false);
+            var shaded = (Color32*)NativeArrayUnsafeUtility.GetUnsafePtr(grey.GetRawTextureData<Color32>());
 
-            for (var i = 0; i < samples.Length; i++)
+            for (var i = 0; i < count; i++)
             {
                 if (distances[i] >= far * 0.9999f)
                 {
@@ -277,8 +284,6 @@ namespace UnityMCP.Editor.Handlers
                 shaded[i] = new Color32(value, value, value, 255);
             }
 
-            grey = new Texture2D(depth.width, depth.height, TextureFormat.RGBA32, false);
-            grey.SetPixels32(shaded);
             grey.Apply();
 
             return new JObject

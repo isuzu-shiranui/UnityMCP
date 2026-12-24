@@ -208,7 +208,7 @@ Recorder は Timeline のトラックとして扱います。フレームレー�
   アセットは OS のゴミ箱へ移動し、フォルダーを渡した場合は配下すべてが移動します。GameObject は Undo で戻せます。ただし未保存シーンへの上書きは拒否します。これだけは Undo でも戻せないためです。
 - `gameobject_set_transform` は RectTransform も動かしますが、書き込むのは `localPosition` です。そのため `m_AnchoredPosition` の値は 1 回分遅れて追いつきます。書き込んだ直後に `inspect_read` で読み直すと、実際には動いているのに古い値が返ります。読み直して確かめるなら `reflect_read` を使うか、1 コール置いてください。
 - `execute_code` のコードはメソッドの本体に置かれるので、using ディレクティブを書くとコンパイルエラーになります。`System`、`System.Collections`、`System.Collections.Generic`、`System.IO`、`System.Linq`、`System.Reflection`、`System.Threading.Tasks`、`UnityEngine`、`UnityEditor`、`UnityEngine.SceneManagement`、`UnityEditor.SceneManagement` は最初から取り込まれています。`Object` は `UnityEngine.Object` を指します。それ以外の型は `UnityEngine.Rendering.Volume` のように完全な形で書いてください。
-- `execute_code` のコードからは、private と internal の型やメンバーも、public と同じ書き方で呼べます。リフレクションは要りません。使えるのはスニペットの中だけで、同じコードをプロジェクトのスクリプトに書くとコンパイルエラーになります。非公開の API は Unity やパッケージの更新で予告なく変わります。
+- `execute_code` のコードからは、private と internal の型やメンバーも、public と同じ書き方で呼べます。リフレクションは要りません。使えるのはスニペットの中だけで、同じコードをプロジェクトのスクリプトに書くとコンパイルエラーになります。非公開の API は Unity やパッケージの更新で予告なく変更されることがあります。
 - `execute_code` は Undo の対象になりません。オーサリングは専用ツールを使ってください。
 - `execute_code` のスニペットがシーンを保存したあと、そのシーンに保存されていない変更が残ったときは、応答の `unsavedScenes` にそのシーンのパスが入ります。`Undo.RecordObject` で記録した変更は、スニペットが保存する前に書き込まれます。
 - `execute_code` ではスニペット本体で await を使えます。`McpSnippet.NextFrame()`、`Frames(n)`、`Until(condition, timeoutSeconds)` と取り消しの仕様は [async とフレーム待ち](async-snippets.md) を参照してください。

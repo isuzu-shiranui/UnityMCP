@@ -31,6 +31,12 @@ namespace UnityMCP.Editor.Core
     internal static class FrameSequencer
     {
         private static readonly List<Sequence> Active = new();
+
+        /// <summary>
+        /// <see cref="Active"/> as an array that is never written to, so a tick can walk it while the
+        /// list changes. Null once the list has changed.
+        /// </summary>
+        private static Sequence[] activeSnapshot;
         private static readonly object Gate = new();
         private static int activeCount;
         private static bool hooked;
@@ -60,6 +66,7 @@ namespace UnityMCP.Editor.Core
             lock (Gate)
             {
                 Active.Add(sequence);
+                activeSnapshot = null;
                 Volatile.Write(ref activeCount, Active.Count);
 
                 if (!hooked)
@@ -113,6 +120,7 @@ namespace UnityMCP.Editor.Core
 
                 cancelled = Active.ToArray();
                 Active.Clear();
+                activeSnapshot = null;
                 Volatile.Write(ref activeCount, 0);
                 Unhook();
             }
@@ -135,7 +143,7 @@ namespace UnityMCP.Editor.Core
                     return;
                 }
 
-                snapshot = Active.ToArray();
+                snapshot = activeSnapshot ??= Active.ToArray();
             }
 
             foreach (var sequence in snapshot)
@@ -185,6 +193,7 @@ namespace UnityMCP.Editor.Core
                     return;
                 }
 
+                activeSnapshot = null;
                 Volatile.Write(ref activeCount, Active.Count);
 
                 if (Active.Count == 0)

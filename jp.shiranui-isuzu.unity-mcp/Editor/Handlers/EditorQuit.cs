@@ -28,25 +28,38 @@ namespace UnityMCP.Editor.Handlers
         /// <summary>Long enough for the reply to leave before the server stops.</summary>
         private const double ReplySeconds = 0.25;
 
+        private const string SequenceLabel = "editor_quit";
+
         public static JObject Request(bool discard)
         {
-            if (!discard)
-            {
-                var held = InProgress().Concat(UnsavedWork()).ToArray();
+            RefuseToLose(discard);
 
-                if (held.Length > 0)
-                {
-                    throw new McpToolException(
-                        "conflict",
-                        $"The Editor was not closed: {string.Join("; ", held)}. Save or stop these first, or pass "
-                        + "'discard' to close anyway and lose them.",
-                        409);
-                }
+            // Asking again while the first request waits out its delay does not start a second one.
+            if (!FrameSequencer.IsRunning(SequenceLabel))
+            {
+                FrameSequencer.Run(Exit(discard), SequenceLabel);
             }
 
-            FrameSequencer.Run(Exit(), "editor_quit");
-
             return new JObject { ["closing"] = true };
+        }
+
+        private static void RefuseToLose(bool discard)
+        {
+            if (discard)
+            {
+                return;
+            }
+
+            var held = InProgress().Concat(UnsavedWork()).ToArray();
+
+            if (held.Length > 0)
+            {
+                throw new McpToolException(
+                    "conflict",
+                    $"The Editor was not closed: {string.Join("; ", held)}. Save or stop these first, or pass "
+                    + "'discard' to close anyway and lose them.",
+                    409);
+            }
         }
 
         private static IEnumerable<string> InProgress()
@@ -104,13 +117,25 @@ namespace UnityMCP.Editor.Handlers
             }
         }
 
-        private static IEnumerator<FrameStep> Exit()
+        private static IEnumerator<FrameStep> Exit(bool discard)
         {
             var due = EditorApplication.timeSinceStartup + ReplySeconds;
 
             while (EditorApplication.timeSinceStartup < due)
             {
                 yield return FrameStep.Wait();
+            }
+
+            // Other requests ran during the delay. The reply has gone, so a refusal here is logged, and
+            // a caller that asks again gets it.
+            try
+            {
+                RefuseToLose(discard);
+            }
+            catch (McpToolException refusal)
+            {
+                Debug.LogWarning($"[UnityMCP] {refusal.Message}");
+                throw;
             }
 
             EditorApplication.Exit(0);

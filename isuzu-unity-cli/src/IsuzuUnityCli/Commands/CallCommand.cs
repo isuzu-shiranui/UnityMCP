@@ -61,6 +61,9 @@ public static class CallCommand
         var instance = context.ResolveInstance(parsed);
         var raw = parsed.HasFlag("raw");
         StageTrace.Mark("resolved");
+        var compiledBefore = tool == "asset_refresh" && !parsed.HasFlag("no-wait")
+            ? await LastCompile(context, instance)
+            : null;
         Envelope envelope;
         (envelope, instance) = await Send(context, instance, tool, args, pollIntervalMs);
 
@@ -90,7 +93,8 @@ public static class CallCommand
                     // The reload a refresh sets off takes the job with it. Only status is read from
                     // here on, so the refresh is not repeated.
                     return await AwaitCompile(
-                        context, instance, timeout ?? CompileWaitSeconds, pollIntervalMs, unauthorizedGraceMs);
+                        context, instance, timeout ?? CompileWaitSeconds, pollIntervalMs, unauthorizedGraceMs,
+                        interrupted: true, compiledBefore);
                 }
             }
 
@@ -168,14 +172,16 @@ public static class CallCommand
         InstanceDescriptor instance,
         double timeout,
         int pollIntervalMs,
-        int unauthorizedGraceMs)
+        int unauthorizedGraceMs,
+        bool interrupted = false,
+        string? compiledBefore = null)
     {
         var outcome = await EditorPoller.Poll(
             context,
             instance,
             (target, token) => context.Client.SendAsync(
                 target, HttpMethod.Post, "/tools/compile_status", "{}", Idempotency.Safe, token),
-            envelope => envelope.IsError || Compiled(envelope.Result),
+            envelope => envelope.IsError || (interrupted ? Idle(envelope.Result) : Compiled(envelope.Result)),
             null,
             timeout,
             pollIntervalMs,
@@ -198,6 +204,18 @@ public static class CallCommand
         }
 
         var status = (JsonObject)outcome.Last.Result!;
+
+        // A lost connection does not say that the refresh compiled anything, and the status then still
+        // describes the compile before it.
+        if (interrupted && (compiledBefore is null || (Text(status["completedAt"]) ?? "") == compiledBefore))
+        {
+            context.ReportError(
+                "job_interrupted",
+                "The connection was lost during the refresh, and no compile is known to have finished since it was "
+                + "asked for. Whether the refresh finished is unknown; it was not repeated.");
+            return 1;
+        }
+
         var succeeded = Flag(status["succeeded"]);
         var answer = new JsonObject { ["refreshed"] = true, ["compiled"] = true, ["succeeded"] = succeeded };
 
@@ -223,9 +241,28 @@ public static class CallCommand
     /// tells an ended compile from one whose reload is still to come.
     /// </summary>
     private static bool Compiled(JsonNode? result) =>
-        result is JsonObject status
-        && !Flag(status["isCompiling"]) && !Flag(status["isUpdating"])
-        && Text(status["completedAt"]) is { Length: > 0 };
+        Idle(result) && Text(((JsonObject)result!)["completedAt"]) is { Length: > 0 };
+
+    private static bool Idle(JsonNode? result) =>
+        result is JsonObject status && status.ContainsKey("isCompiling")
+        && !Flag(status["isCompiling"]) && !Flag(status["isUpdating"]);
+
+    /// <summary>When the last compile ended: empty when none has, null when the Editor did not say.</summary>
+    private static async Task<string?> LastCompile(CommandContext context, InstanceDescriptor instance)
+    {
+        try
+        {
+            var reply = await context.Client.SendAsync(
+                instance, HttpMethod.Post, "/tools/compile_status", "{}", Idempotency.Safe, context.Cancellation);
+            return !reply.IsError && reply.Result is JsonObject status && status.ContainsKey("isCompiling")
+                ? Text(status["completedAt"]) ?? ""
+                : null;
+        }
+        catch (UnityError)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Sends the call, and sends it again while the Editor has not run it because it is reloading.</summary>
     /// <remarks>
@@ -287,16 +324,21 @@ public static class CallCommand
             instance,
             async (target, token) =>
             {
+                UnityError Lost(UnityError? cause) => new("job_interrupted",
+                    $"Job {jobId} lost its server. The original call was not repeated; check its effects before repeating it.",
+                    409, cause);
+
                 try
                 {
-                    return await context.Client.GetAsync(target, path, token, retry: false);
+                    var reply = await context.Client.GetAsync(target, path, token, retry: false);
+
+                    // The Editor named this job itself, so one it no longer knows went with a domain reload.
+                    return reply.IsError && reply.ErrorCode == "job_not_found" ? throw Lost(null) : reply;
                 }
-                catch (UnityError error) when (error.HttpStatus is null
-                    || error.Code is "server_stopped" or "non_json" or "editor_exited")
+                catch (UnityError error) when (error.Code == "job_not_found" || (error.Code != "job_interrupted"
+                    && (error.HttpStatus is null || error.Code is "server_stopped" or "non_json" or "editor_exited")))
                 {
-                    throw new UnityError("job_interrupted",
-                        $"Job {jobId} lost its server. The original call was not repeated; check its effects before repeating it.",
-                        409, error);
+                    throw Lost(error);
                 }
             },
             envelope => envelope.IsError || Text((envelope.Result as JsonObject)?["status"]) != "running",

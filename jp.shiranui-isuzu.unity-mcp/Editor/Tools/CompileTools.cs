@@ -111,12 +111,14 @@ namespace UnityMCP.Editor.Tools
             [McpArg("limit", "Maximum messages to return, newest last.")]
             int limit = 50)
         {
-            var messages = LoadMessages()
-                .OfType<JObject>()
-                .Where(m => includeWarnings || (string)m["type"] == "error")
-                .ToList();
+            var messages = LoadMessages().OfType<JObject>().ToList();
+            var errorCount = messages.Count(m => (string)m["type"] == "error");
 
-            var errorCount = LoadMessages().OfType<JObject>().Count(m => (string)m["type"] == "error");
+            if (!includeWarnings)
+            {
+                messages.RemoveAll(m => (string)m["type"] != "error");
+            }
+
             var truncated = messages.Count > limit;
 
             if (truncated)

@@ -54,6 +54,11 @@ public static class Program
             // a misspelling, so it dropped it: 'setup --agnet codex' reads as no --agent at all,
             // and --agent defaults to every installed agent — writing to configs the caller never
             // named, under a reply that reads like success.
+            if (parsed.Rest.Count > 0 && parsed.Command != "open")
+            {
+                throw new CliException($"'{parsed.Command}' takes nothing after '--'. Only 'open' does, for Unity.", 2);
+            }
+
             if (parsed.Command != "call")
             {
                 RefuseUnknownOptions(parsed);
@@ -207,11 +212,6 @@ public static class Program
     /// </remarks>
     private static void RefuseUnknownOptions(ParsedArgs parsed)
     {
-        if (parsed.Rest.Count > 0 && parsed.Command != "open")
-        {
-            throw new CliException($"'{parsed.Command}' takes nothing after '--'. Only 'open' does, for Unity.", 2);
-        }
-
         if (!OptionsPerCommand.TryGetValue(parsed.Command, out var accepted))
         {
             return;

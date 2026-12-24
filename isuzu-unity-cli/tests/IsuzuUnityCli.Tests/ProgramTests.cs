@@ -71,6 +71,17 @@ public sealed class ProgramTests
         Assert.Contains("--release", error.ToString());
     }
 
+    [Theory]
+    [InlineData("call", "asset_refresh")]
+    [InlineData("close", ".")]
+    public async Task WhatFollowsTheSeparatorIsRefusedRatherThanDropped(string command, string argument)
+    {
+        var (context, _, error) = Context();
+
+        Assert.Equal(2, await Program.Run([command, argument, "--", "--project", "Game"], context));
+        Assert.Contains("after '--'", error.ToString());
+    }
+
     /// <summary>
     /// A mistyped option has to be refused, and named back with what the command does take.
     /// </summary>

@@ -19,6 +19,9 @@ namespace UnityMCP.Editor.Core
     {
         private static readonly AsyncLocal<SnippetExecution> Ambient = new();
         private static readonly List<SnippetExecution> Active = new();
+
+        /// <summary><see cref="Active"/> as an array that is never written to. Null once the list has changed.</summary>
+        private static SnippetExecution[] activeSnapshot;
         private static int activeCount;
 
         private readonly CancellationTokenSource cancellation = new();
@@ -57,6 +60,7 @@ namespace UnityMCP.Editor.Core
             this.task = pending;
             this.serialize = serializer;
             Active.Add(this);
+            activeSnapshot = null;
             Volatile.Write(ref activeCount, Active.Count);
             if (Active.Count == 1)
             {
@@ -88,7 +92,7 @@ namespace UnityMCP.Editor.Core
         private static void Tick()
         {
             SnippetContext.Pump();
-            foreach (var execution in Active.ToArray())
+            foreach (var execution in activeSnapshot ??= Active.ToArray())
             {
                 if (execution.disposed)
                 {
@@ -210,6 +214,7 @@ namespace UnityMCP.Editor.Core
             this.Item.RequestCancellation = null;
             this.cancellation.Dispose();
             Active.Remove(this);
+            activeSnapshot = null;
             Volatile.Write(ref activeCount, Active.Count);
             if (Active.Count == 0)
             {

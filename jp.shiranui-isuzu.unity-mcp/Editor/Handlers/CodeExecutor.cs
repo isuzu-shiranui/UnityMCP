@@ -382,6 +382,7 @@ namespace McpCodeExecution
         private static void EnsureReferences()
         {
             var locations = new HashSet<string>(StringComparer.Ordinal);
+            var names = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
@@ -394,6 +395,7 @@ namespace McpCodeExecution
                 if (!string.IsNullOrEmpty(location))
                 {
                     locations.Add(location);
+                    names.Add(assembly.GetName().Name);
                 }
             }
 
@@ -429,6 +431,8 @@ namespace McpCodeExecution
 
             cachedReferences = references;
             cachedReferenceLocations = locations;
+            cachedReferenceNames = names;
+            cachedAccessChecks = null;
         }
 
         internal static object TaskValue(Task task)
@@ -455,7 +459,8 @@ namespace McpCodeExecution
             {
                 options = options.WithMetadataImportOptions(MetadataImportOptions.All);
                 IgnoreAccessibility.SetValue(options, Enum.ToObject(IgnoreAccessibility.PropertyType, IgnoreAccessibilityFlag));
-                trees.Add(CSharpSyntaxTree.ParseText(AccessChecksSource(), new CSharpParseOptions(LanguageVersion.Latest)));
+                trees.Add(cachedAccessChecks ??=
+                    CSharpSyntaxTree.ParseText(AccessChecksSource(), new CSharpParseOptions(LanguageVersion.Latest)));
             }
 
             return CSharpCompilation.Create("McpDynamic_" + Guid.NewGuid().ToString("N"), trees, cachedReferences, options);
@@ -468,11 +473,15 @@ namespace McpCodeExecution
         /// <summary><c>BinderFlags.IgnoreAccessibility</c>.</summary>
         private const uint IgnoreAccessibilityFlag = 1u << 22;
 
+        /// <summary>Simple names of the referenced assemblies, which need not match their file names.</summary>
+        private static HashSet<string> cachedReferenceNames;
+
+        private static SyntaxTree cachedAccessChecks;
+
         private static string AccessChecksSource()
         {
-            var names = cachedReferences.Select(reference => Path.GetFileNameWithoutExtension(reference.Display))
-                .Distinct(StringComparer.Ordinal)
-                .Select(name => $"[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo(\"{name}\")]");
+            var names = cachedReferenceNames.Select(name =>
+                $"[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo({SymbolDisplay.FormatLiteral(name, true)})]");
 
             return string.Join("\n", names) + @"
 namespace System.Runtime.CompilerServices

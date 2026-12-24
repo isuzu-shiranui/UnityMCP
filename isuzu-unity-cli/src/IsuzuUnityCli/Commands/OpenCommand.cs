@@ -102,7 +102,7 @@ public static class OpenCommand
             context,
             pollIntervalMs,
             gaveUp: () => pid > 0 && !host.IsAlive(pid)
-                ? $"Unity closed before its server started. The end of {log} says why."
+                ? $"Unity closed before it was ready. The end of {log} says why."
                   + (headless ? CompileErrors(log) : "")
                 : null);
     }

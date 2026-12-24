@@ -9,6 +9,7 @@ using NUnit.Framework;
 using UnityEngine;
 
 using UnityMCP.Editor.Core;
+using UnityMCP.Editor.Handlers;
 using UnityMCP.Editor.Tools;
 
 namespace UnityMCP.Editor.Tests
@@ -290,6 +291,147 @@ namespace UnityMCP.Editor.Tests
             }
 
             Assert.That(LiveTextureCount(), Is.EqualTo(baseline));
+        }
+
+        /// <summary>Every format and width against the plain per-pixel definition of the numbers.</summary>
+        [Test]
+        public void TheFastScanAgreesWithComparingEveryPixel(
+            [Values(TextureFormat.RGBA32, TextureFormat.ARGB32, TextureFormat.RGB24)] TextureFormat format,
+            [Values(1, 2, 7, 33)] int width,
+            [Values(-1, 0, 3)] int threshold)
+        {
+            const int Height = 9;
+            const int Cells = 4;
+            var random = new System.Random(width);
+            var first = new Color32[width * Height];
+            var second = new Color32[width * Height];
+
+            for (var i = 0; i < first.Length; i++)
+            {
+                byte Next() => (byte)random.Next(256);
+                first[i] = new Color32(Next(), Next(), Next(), Next());
+                second[i] = first[i];
+
+                // Alpha alone, one channel by a little, or everything.
+                switch (random.Next(6))
+                {
+                    case 0: second[i].a ^= 0xFF; break;
+                    case 1: second[i].r ^= 1; break;
+                    case 2: second[i].g ^= 2; break;
+                    case 3: second[i].b ^= 0x80; break;
+                    case 4: second[i] = new Color32(Next(), Next(), Next(), Next()); break;
+                }
+            }
+
+            var a = new Texture2D(width, Height, format, false);
+            var b = new Texture2D(width, Height, format, false);
+
+            try
+            {
+                a.SetPixels32(first);
+                b.SetPixels32(second);
+
+                var found = PixelScan.Compare(a, b, threshold, Cells);
+                long changed = 0, sum = 0;
+                int max = 0, minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
+                var cells = new int[Cells * Cells];
+
+                for (var i = 0; i < first.Length; i++)
+                {
+                    var delta = Math.Max(
+                        Math.Abs(first[i].r - second[i].r),
+                        Math.Max(Math.Abs(first[i].g - second[i].g), Math.Abs(first[i].b - second[i].b)));
+
+                    if (delta <= threshold)
+                    {
+                        continue;
+                    }
+
+                    int x = i % width, y = i / width;
+                    changed++;
+                    sum += delta;
+                    max = Math.Max(max, delta);
+                    minX = Math.Min(minX, x);
+                    maxX = Math.Max(maxX, x);
+                    minY = Math.Min(minY, y);
+                    maxY = Math.Max(maxY, y);
+                    cells[(y * Cells / Height * Cells) + (x * Cells / width)]++;
+                }
+
+                Assert.That(
+                    new[] { found.Changed, found.SumDelta, found.MaxDelta, found.MinX, found.MinY, found.MaxX, found.MaxY },
+                    Is.EqualTo(new[] { changed, sum, max, minX, minY, maxX, maxY }));
+                Assert.That(found.Cells, Is.EqualTo(cells));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(a);
+                UnityEngine.Object.DestroyImmediate(b);
+            }
+        }
+
+        [Test]
+        public void AScaledCellIsTheAverageOfThePixelsItCovers(
+            [Values(TextureFormat.RGBA32, TextureFormat.ARGB32, TextureFormat.RGB24)] TextureFormat format)
+        {
+            var random = new System.Random(3);
+            var pixels = new Color32[13 * 11];
+
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                pixels[i] = new Color32((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256), 255);
+            }
+
+            var source = new Texture2D(13, 11, format, false);
+
+            try
+            {
+                source.SetPixels32(pixels);
+
+                // Ten by eight pixels from (2, 1), shrunk to 4x3.
+                var scaled = PixelScan.Scale(source, 2, 1, 10, 8, 4, 3);
+
+                for (var y = 0; y < 3; y++)
+                {
+                    for (var x = 0; x < 4; x++)
+                    {
+                        int r = 0, g = 0, b = 0, count = 0;
+
+                        for (var sy = y * 8 / 3; sy < (y + 1) * 8 / 3; sy++)
+                        {
+                            for (var sx = x * 10 / 4; sx < (x + 1) * 10 / 4; sx++)
+                            {
+                                var pixel = pixels[((1 + sy) * 13) + 2 + sx];
+                                r += pixel.r;
+                                g += pixel.g;
+                                b += pixel.b;
+                                count++;
+                            }
+                        }
+
+                        Assert.That(
+                            scaled[(y * 4) + x],
+                            Is.EqualTo(new Color32((byte)(r / count), (byte)(g / count), (byte)(b / count), 255)));
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
+        public void ASheetThatCannotFitStopsBeforeReadingEveryImage()
+        {
+            var square = this.Png("square.png", 4, 4, new Color32(1, 2, 3, 255));
+            var missing = Path.Combine(this.directory, "never-read.png");
+
+            var thrown = Assert.Throws<McpToolException>(
+                () => RenderTools.Sheet(new[] { square, square, missing }, columns: 1, cellWidth: 2100));
+
+            Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+            Assert.That(thrown.Message, Does.Contain("4096"));
         }
 
         [Test]

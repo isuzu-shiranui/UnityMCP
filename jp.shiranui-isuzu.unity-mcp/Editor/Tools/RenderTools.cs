@@ -644,10 +644,12 @@ namespace UnityMCP.Editor.Tools
             RefuseOversizedSheet(width, 1);
 
             var cells = new List<(Color32[] Pixels, int Height)>();
+            var rowHeights = new int[(paths.Length + perRow - 1) / perRow];
+            var height = (rowHeights.Length - 1) * (long)SheetGap;
 
-            foreach (var path in paths)
+            for (var i = 0; i < paths.Length; i++)
             {
-                var source = LoadPng(path, "paths");
+                var source = LoadPng(paths[i], "paths");
 
                 try
                 {
@@ -657,19 +659,23 @@ namespace UnityMCP.Editor.Tools
                 {
                     UnityEngine.Object.DestroyImmediate(source);
                 }
-            }
 
-            var rowHeights = Enumerable.Range(0, (cells.Count + perRow - 1) / perRow)
-                .Select(row => cells.Skip(row * perRow).Take(perRow).Max(cell => cell.Height))
-                .ToArray();
-            var height = rowHeights.Sum(h => (long)h) + (rowHeights.Length - 1) * SheetGap;
-            RefuseOversizedSheet(width, height);
+                // Checked as it grows, so a sheet that cannot fit stops before every image is held.
+                var grown = cells[i].Height - rowHeights[i / perRow];
+
+                if (grown > 0)
+                {
+                    rowHeights[i / perRow] += grown;
+                    height += grown;
+                    RefuseOversizedSheet(width, height);
+                }
+            }
 
             var sheet = new Texture2D((int)width, (int)height, TextureFormat.RGB24, false);
 
             try
             {
-                sheet.SetPixels32(Enumerable.Repeat(new Color32(255, 255, 255, 255), (int)(width * height)).ToArray());
+                PixelScan.FillWhite(sheet);
                 var top = 0;
 
                 for (var row = 0; row < rowHeights.Length; row++)
@@ -766,39 +772,7 @@ namespace UnityMCP.Editor.Tools
             RefuseOversizedSheet(cellWidth, scaledHeight);
             var cellHeight = (int)scaledHeight;
             var bottom = source.height - top - height;
-            var from = source.GetPixels32();
-            var to = new Color32[cellWidth * cellHeight];
-
-            for (var y = 0; y < cellHeight; y++)
-            {
-                var y0 = (int)((long)y * height / cellHeight);
-                var y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * height / cellHeight));
-
-                for (var x = 0; x < cellWidth; x++)
-                {
-                    var x0 = (int)((long)x * width / cellWidth);
-                    var x1 = Math.Max(x0 + 1, (int)((long)(x + 1) * width / cellWidth));
-                    long r = 0, g = 0, b = 0;
-
-                    for (var sy = y0; sy < y1; sy++)
-                    {
-                        var line = (bottom + sy) * source.width + left;
-
-                        for (var sx = x0; sx < x1; sx++)
-                        {
-                            var pixel = from[line + sx];
-                            r += pixel.r;
-                            g += pixel.g;
-                            b += pixel.b;
-                        }
-                    }
-
-                    var count = (long)(y1 - y0) * (x1 - x0);
-                    to[y * cellWidth + x] = new Color32((byte)(r / count), (byte)(g / count), (byte)(b / count), 255);
-                }
-            }
-
-            return (to, cellHeight);
+            return (PixelScan.Scale(source, left, bottom, width, height, cellWidth, cellHeight), cellHeight);
         }
 
         [McpTool(
@@ -857,44 +831,9 @@ namespace UnityMCP.Editor.Tools
 
             try
             {
-                var pa = a.GetPixels32();
-                var pb = b.GetPixels32();
-
                 var cells = Math.Max(1, Math.Min(grid, 32));
-                var cellCounts = new int[cells * cells];
-
-                long changed = 0;
-                long sumDelta = 0;
-                var maxDelta = 0;
-                int minX = a.width, minY = a.height, maxX = -1, maxY = -1;
-
-                for (var i = 0; i < pa.Length; i++)
-                {
-                    var dr = Math.Abs(pa[i].r - pb[i].r);
-                    var dg = Math.Abs(pa[i].g - pb[i].g);
-                    var db = Math.Abs(pa[i].b - pb[i].b);
-                    var delta = Math.Max(dr, Math.Max(dg, db));
-
-                    if (delta <= threshold)
-                    {
-                        continue;
-                    }
-
-                    changed++;
-                    sumDelta += delta;
-                    maxDelta = Math.Max(maxDelta, delta);
-
-                    var x = i % a.width;
-                    var y = i / a.width;
-
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-
-                    cellCounts[(y * cells / a.height) * cells + (x * cells / a.width)]++;
-                }
-
+                var found = PixelScan.Compare(a, b, threshold, cells);
+                var changed = found.Changed;
                 var total = (long)a.width * a.height;
 
                 var result = new JObject
@@ -905,8 +844,8 @@ namespace UnityMCP.Editor.Tools
                     ["changedPixels"] = changed,
                     ["changedRatio"] = total == 0 ? 0d : Math.Round((double)changed / total, 6),
                     ["identical"] = changed == 0,
-                    ["meanDelta"] = changed == 0 ? 0d : Math.Round((double)sumDelta / changed, 2),
-                    ["maxDelta"] = maxDelta,
+                    ["meanDelta"] = changed == 0 ? 0d : Math.Round((double)found.SumDelta / changed, 2),
+                    ["maxDelta"] = found.MaxDelta,
                     ["threshold"] = threshold,
                 };
 
@@ -914,10 +853,10 @@ namespace UnityMCP.Editor.Tools
                 {
                     result["boundingBox"] = new JObject
                     {
-                        ["x"] = minX,
-                        ["y"] = minY,
-                        ["width"] = maxX - minX + 1,
-                        ["height"] = maxY - minY + 1,
+                        ["x"] = found.MinX,
+                        ["y"] = found.MinY,
+                        ["width"] = found.MaxX - found.MinX + 1,
+                        ["height"] = found.MaxY - found.MinY + 1,
                     };
 
                     // A grid of counts is a picture of where the change is, in a few dozen numbers
@@ -938,7 +877,7 @@ namespace UnityMCP.Editor.Tools
                             var wide = Span(col, a.width, cells);
                             var pixels = Math.Max(1, wide * high);
 
-                            cols.Add(Math.Round((double)cellCounts[row * cells + col] / pixels, 3));
+                            cols.Add(Math.Round((double)found.Cells[row * cells + col] / pixels, 3));
                         }
 
                         rows.Add(cols);

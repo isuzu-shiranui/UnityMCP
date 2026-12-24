@@ -49,7 +49,7 @@ public static class WaitCommand
                     // writes. Several Editors to choose from is the one refusal waiting cannot fix.
                     why = e.Message;
 
-                    if (instance is null && gaveUp?.Invoke() is { } reason)
+                    if (gaveUp?.Invoke() is { } reason)
                     {
                         context.Err.WriteLine(reason);
                         return 1;
@@ -96,6 +96,12 @@ public static class WaitCommand
                     // The listener is down while the domain reloads, which is what is being waited out.
                     hold = null;
                     why = e.Message;
+
+                    if (gaveUp?.Invoke() is { } reason)
+                    {
+                        context.Err.WriteLine(reason);
+                        return 1;
+                    }
                 }
 
                 // A dialog is the one thing that will not pass, so it is said while there is

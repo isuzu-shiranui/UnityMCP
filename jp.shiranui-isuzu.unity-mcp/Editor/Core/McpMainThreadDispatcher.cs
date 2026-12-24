@@ -159,9 +159,10 @@ namespace UnityMCP.Editor.Core
                 }
             }
 
-            var stopwatch = Stopwatch.StartNew();
+            // This runs on every Editor update, so the idle path allocates nothing.
+            var deadline = Stopwatch.GetTimestamp() + (PumpBudgetMs * Stopwatch.Frequency / 1000);
 
-            while (stopwatch.ElapsedMilliseconds < PumpBudgetMs)
+            while (Stopwatch.GetTimestamp() < deadline)
             {
                 WorkItem item;
 

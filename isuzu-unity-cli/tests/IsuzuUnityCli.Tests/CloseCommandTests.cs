@@ -45,6 +45,8 @@ public sealed class CloseCommandTests : IDisposable
         Directory.Delete(_root, true);
     }
 
+    private int _askAgainMs = 60_000;
+
     private Task<int> Close(params string[] argv)
     {
         var context = new CommandContext
@@ -62,7 +64,7 @@ public sealed class CloseCommandTests : IDisposable
             }),
         };
 
-        return CloseCommand.Run(ArgParser.Parse(["close", .. argv]), context, _ => ++_polls < _pollsUntilGone, pollIntervalMs: 5);
+        return CloseCommand.Run(ArgParser.Parse(["close", .. argv]), context, _ => ++_polls < _pollsUntilGone, pollIntervalMs: 5, _askAgainMs);
     }
 
     private IEnumerable<RecordedRequest> Quits() => _server.Requests.Where(r => r.Path == "/tools/editor_quit");
@@ -106,6 +108,31 @@ public sealed class CloseCommandTests : IDisposable
         Assert.Empty(Quits());
 
         Assert.Equal(0, await Close("--project", "Game"));
+    }
+
+    /// <summary>An unset variable in a script must not close whichever Editor is at hand.</summary>
+    [Theory]
+    [InlineData("--project", "")]
+    [InlineData("--project", " ")]
+    [InlineData("--project", "${PROJECT}")]
+    [InlineData("--discard", "")]
+    public async Task AnEmptyProjectNameClosesNothing(string first, string second)
+    {
+        Assert.Equal(2, (await Assert.ThrowsAsync<CliException>(() => Close(first, second))).ExitCode);
+        Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
+    public async Task WorkThatAppearedAfterTheReplyIsReported()
+    {
+        _pollsUntilGone = int.MaxValue;
+        _askAgainMs = 20;
+        _server.Route("/tools/editor_quit", () => Quits().Count() <= 1
+            ? new ScriptedResponse(200, """{"status":"success","result":{"closing":true}}""")
+            : new ScriptedResponse(409, """{"status":"error","error":{"code":"conflict","message":"unsaved changes in scene 'Late'"}}"""));
+
+        var refusal = await Assert.ThrowsAsync<UnityError>(() => Close());
+        Assert.Contains("Late", refusal.Message);
     }
 
     [Fact]
