@@ -43,7 +43,7 @@ namespace UnityMCP.Editor.Handlers
         /// render_compare keeps the pixels out of the transcript entirely, which is the whole
         /// point of having a comparison tool rather than asking a model to eyeball two images.
         /// </remarks>
-        private static JObject Deliver(
+        internal static JObject Deliver(
             byte[] pngBytes, string view, int width, int height, string savePath, string cameraName = null)
         {
             var result = new JObject
@@ -109,6 +109,8 @@ namespace UnityMCP.Editor.Handlers
             int? requestedHeight = parameters["height"]?.Value<int>();
             var savePath = parameters["savePath"]?.ToString();
 
+            var pose = CameraPose.Read(parameters, view);
+
             // Editor panel views (or explicit window:<title>) route to desktop capture.
             if (IsEditorPanelView(view))
             {
@@ -134,7 +136,8 @@ namespace UnityMCP.Editor.Handlers
                     view, maxSize, requestedWidth, requestedHeight, savePath,
                     parameters["camera"]?.ToString(),
                     parameters["focus"]?.ToString(),
-                    RendersAtView(parameters));
+                    RendersAtView(parameters),
+                    pose);
             }
 
             // Unknown view name — surface as invalid_params so clients get a proper error envelope.
@@ -442,6 +445,163 @@ namespace UnityMCP.Editor.Handlers
             }
         }
 
+        /// <summary>Where a capture looks from, in place of where its camera stands.</summary>
+        /// <remarks>
+        /// Applied around one render and undone straight after it. Holding the camera moved across
+        /// the frames of a warm-up would leave it there when the call is cancelled or the domain
+        /// reloads part way.
+        /// </remarks>
+        internal readonly struct CameraPose
+        {
+            private readonly JObject position;
+            private readonly JObject lookAt;
+            private readonly JObject rotation;
+            private readonly float? fov;
+
+            private CameraPose(JObject position, JObject lookAt, JObject rotation, float? fov)
+            {
+                this.position = position;
+                this.lookAt = lookAt;
+                this.rotation = rotation;
+                this.fov = fov;
+            }
+
+            private bool IsEmpty =>
+                this.position == null && this.lookAt == null && this.rotation == null && this.fov == null;
+
+            public static CameraPose Read(JObject parameters, string view)
+            {
+                var pose = new CameraPose(
+                    parameters["position"] as JObject,
+                    parameters["lookAt"] as JObject,
+                    parameters["rotation"] as JObject,
+                    parameters["fov"]?.Value<float?>());
+
+                if (!pose.IsEmpty && view != "game" && view != "scene")
+                {
+                    throw Refuse(
+                        $"'position', 'look_at', 'rotation' and 'fov' move a camera, and '{view}' is read " +
+                        "off the screen. Use the 'game' or 'scene' view.");
+                }
+
+                if (pose.lookAt != null && pose.rotation != null)
+                {
+                    throw Refuse("'look_at' and 'rotation' both aim the camera; give one of them.");
+                }
+
+                if (pose.fov.HasValue && !(pose.fov.Value > 0f && pose.fov.Value < 180f))
+                {
+                    throw Refuse($"'fov' must be between 0 and 180 degrees, not {pose.fov.Value}.");
+                }
+
+                return pose;
+            }
+
+            /// <summary>Refuses a pose this camera cannot take, before any frame is spent on it.</summary>
+            public void RefuseIfUnusable(Camera camera)
+            {
+                if (this.fov.HasValue && camera.orthographic)
+                {
+                    throw Refuse(
+                        $"'{Tools.ObjectResolve.PathOf(camera.gameObject)}' is orthographic, so 'fov' would change nothing.");
+                }
+
+                using (this.Apply(camera))
+                {
+                }
+            }
+
+            public Scope Apply(Camera camera)
+            {
+                var scope = new Scope(this.IsEmpty ? null : camera);
+
+                if (this.IsEmpty)
+                {
+                    return scope;
+                }
+
+                try
+                {
+                    var transform = camera.transform;
+
+                    if (this.position != null)
+                    {
+                        transform.position = Tools.GameObjectTools.ReadVector(
+                            this.position, transform.position, "position");
+                    }
+
+                    if (this.rotation != null)
+                    {
+                        transform.eulerAngles = Tools.GameObjectTools.ReadVector(
+                            this.rotation, transform.eulerAngles, "rotation");
+                    }
+
+                    if (this.lookAt != null)
+                    {
+                        var direction = Tools.GameObjectTools.ReadVector(this.lookAt, Vector3.zero, "look_at")
+                                        - transform.position;
+
+                        if (direction.sqrMagnitude < 1e-8f)
+                        {
+                            throw Refuse("'look_at' is where the camera stands, so it gives no direction.");
+                        }
+
+                        transform.rotation = Quaternion.LookRotation(direction);
+                    }
+
+                    if (this.fov.HasValue)
+                    {
+                        camera.fieldOfView = this.fov.Value;
+                    }
+                }
+                catch
+                {
+                    scope.Dispose();
+                    throw;
+                }
+
+                return scope;
+            }
+
+            private static McpScreenshotException Refuse(string message) => new("invalid_params", message, 400);
+
+            /// <summary>Puts the camera back.</summary>
+            internal readonly struct Scope : IDisposable
+            {
+                private readonly Camera camera;
+                private readonly Vector3 localPosition;
+                private readonly Quaternion localRotation;
+                private readonly float fieldOfView;
+
+                public Scope(Camera camera)
+                {
+                    this.camera = camera;
+                    this.localPosition = camera == null ? default : camera.transform.localPosition;
+                    this.localRotation = camera == null ? default : camera.transform.localRotation;
+                    this.fieldOfView = camera == null ? 0f : camera.fieldOfView;
+                }
+
+                public void Dispose()
+                {
+                    if (this.camera == null)
+                    {
+                        return;
+                    }
+
+                    // Local values: writing world ones back through a parent does not return
+                    // exactly the numbers that were read.
+                    this.camera.transform.localPosition = this.localPosition;
+                    this.camera.transform.localRotation = this.localRotation;
+
+                    // Assigning a physical camera's field of view recomputes its focal length.
+                    if (this.camera.fieldOfView != this.fieldOfView)
+                    {
+                        this.camera.fieldOfView = this.fieldOfView;
+                    }
+                }
+            }
+        }
+
         /// <summary>The camera a capture renders through and the sizes it renders and returns at.</summary>
         internal readonly struct CameraShot
         {
@@ -450,15 +610,23 @@ namespace UnityMCP.Editor.Handlers
             public readonly int RenderHeight;
             public readonly int OutputWidth;
             public readonly int OutputHeight;
+            public readonly CameraPose Pose;
 
-            public CameraShot(Camera camera, int renderWidth, int renderHeight, int outputWidth, int outputHeight)
+            public CameraShot(
+                Camera camera, int renderWidth, int renderHeight, int outputWidth, int outputHeight,
+                CameraPose pose = default)
             {
+                this.Pose = pose;
                 this.Camera = camera;
                 this.RenderWidth = renderWidth;
                 this.RenderHeight = renderHeight;
                 this.OutputWidth = outputWidth;
                 this.OutputHeight = outputHeight;
             }
+
+            /// <summary>The same shot rendered from <paramref name="pose"/>.</summary>
+            public CameraShot From(CameraPose pose) => new(
+                this.Camera, this.RenderWidth, this.RenderHeight, this.OutputWidth, this.OutputHeight, pose);
         }
 
         /// <summary>
@@ -592,6 +760,8 @@ namespace UnityMCP.Editor.Handlers
             var rt = RenderTexture.GetTemporary(shot.RenderWidth, shot.RenderHeight, 24, RenderTextureFormat.ARGB32);
             var previousTargetTexture = camera.targetTexture;
 
+            using var posed = shot.Pose.Apply(camera);
+
             try
             {
                 camera.targetTexture = rt;
@@ -606,7 +776,8 @@ namespace UnityMCP.Editor.Handlers
 
         private static JObject CaptureCameraView(
             string view, int maxSize, int? requestedWidth, int? requestedHeight,
-            string savePath, string named = null, string focus = null, bool renderAtView = false)
+            string savePath, string named = null, string focus = null, bool renderAtView = false,
+            CameraPose pose = default)
         {
             try
             {
@@ -621,6 +792,9 @@ namespace UnityMCP.Editor.Handlers
                 var camera = shot.Camera;
                 var captureWidth = shot.RenderWidth;
                 var captureHeight = shot.RenderHeight;
+
+                pose.RefuseIfUnusable(camera);
+                using var posed = pose.Apply(camera);
 
                 // Before the picture is paid for, not after, and against the shape the picture
                 // will have: the frustum the render uses comes from the capture's own dimensions.

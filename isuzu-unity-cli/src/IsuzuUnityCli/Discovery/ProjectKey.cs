@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace IsuzuUnityCli.Discovery;
 
 /// <summary>
@@ -124,8 +126,43 @@ public static class ProjectKey
             segments.RemoveAt(segments.Count - 1);
         }
 
+        ExpandShortNames(prefix, segments);
         return prefix + "/" + string.Join('/', segments);
     }
+
+    /// <summary>
+    /// Replaces 8.3 names such as <c>SHIRAN~1</c> with the names they stand for. %TEMP% holds one
+    /// when the user name is long, and an Editor opened from there publishes it.
+    /// </summary>
+    private static void ExpandShortNames(string prefix, List<string> segments)
+    {
+        if (!OperatingSystem.IsWindows() || prefix.Length == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < segments.Count; i++)
+        {
+            if (!segments[i].Contains('~'))
+            {
+                continue;
+            }
+
+            var path = prefix + "/" + string.Join('/', segments.Take(i + 1));
+            var buffer = new char[1024];
+            var length = GetLongPathNameW(path, buffer, buffer.Length);
+
+            // Zero when the folder does not exist, and more than the buffer when it does not fit.
+            if (length > 0 && length < buffer.Length)
+            {
+                var full = new string(buffer, 0, length);
+                segments[i] = full[(full.LastIndexOfAny(['/', '\\']) + 1)..];
+            }
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetLongPathNameW(string shortPath, [Out] char[] longPath, int capacity);
 
     private static string? Full(string path)
     {

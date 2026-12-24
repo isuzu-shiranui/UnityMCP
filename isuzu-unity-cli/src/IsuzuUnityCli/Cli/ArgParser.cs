@@ -40,14 +40,14 @@ public static class ArgParser
     /// </remarks>
     public static readonly IReadOnlySet<string> CallReservedOptions = new HashSet<string>(StringComparer.Ordinal)
     {
-        "json", "project", "file", "raw", "help", "version", "compact", "args-file", "no-wait", "wait-timeout",
+        "json", "project", "file", "raw", "help", "version", "compact", "args-file", "no-wait", "wait-timeout", "bare",
     };
 
     /// <summary>Options the CLI consumes itself; they are never forwarded to a tool.</summary>
     public static readonly IReadOnlySet<string> CliOnlyOptions = new HashSet<string>(StringComparer.Ordinal)
     {
         "json", "project", "file", "raw", "help", "agent", "client", "yes", "no-skill", "mcp", "scope", "fix", "version",
-        "group", "compact", "release", "args-file", "no-wait", "wait-timeout", "search", "long",
+        "group", "compact", "release", "args-file", "no-wait", "wait-timeout", "bare", "search", "long",
     };
 
     /// <summary>
@@ -72,7 +72,7 @@ public static class ArgParser
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
         {
             ["tools"] = new HashSet<string>(StringComparer.Ordinal) { "long" },
-            ["call"] = new HashSet<string>(StringComparer.Ordinal) { "no-wait" },
+            ["call"] = new HashSet<string>(StringComparer.Ordinal) { "no-wait", "bare" },
             ["verify"] = new HashSet<string>(StringComparer.Ordinal) { "test", "no-compile" },
             ["jobs"] = new HashSet<string>(StringComparer.Ordinal) { "wait" },
             ["update"] = new HashSet<string>(StringComparer.Ordinal) { "dry-run" },

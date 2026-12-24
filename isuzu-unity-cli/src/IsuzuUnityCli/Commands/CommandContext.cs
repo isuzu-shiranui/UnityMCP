@@ -190,6 +190,11 @@ public sealed class CommandContext
         return body["message"] is JsonValue m && m.TryGetValue<string>(out var message) && message.Length > 0 ? message : null;
     }
 
+    /// <summary>Whether a running notice is about a dialog that stays until someone answers it.</summary>
+    /// <remarks>The sentence is the package's own, from MainThreadWatch.RunningNotice.</remarks>
+    public static bool NeedsAnswer(string notice) =>
+        notice.Contains("Nothing proceeds until it is answered", StringComparison.Ordinal);
+
     private void ReportRunning(Envelope envelope)
     {
         var message = RunningMessage(envelope.Result);

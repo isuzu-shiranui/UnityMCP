@@ -20,6 +20,7 @@ isuzu-unity-cli call <tool> [...]        # invoke a tool
 isuzu-unity-cli verify [...]             # recompile, test and summarise in one call
 isuzu-unity-cli jobs [id]                # list jobs, or report one by id
 isuzu-unity-cli jobs <id> --wait         # poll until it ends, then print its last answer
+isuzu-unity-cli open [<folder>]          # open a project in Unity and wait until it is ready
 isuzu-unity-cli wait [--timeout <s>]     # return once the Editor would answer a call
 isuzu-unity-cli setup [--mcp] [...]      # install the skill and register the MCP endpoint
 isuzu-unity-cli doctor [--fix]           # what is installed, where, and what is stale
@@ -54,12 +55,21 @@ Words left after the tool name that are not part of a `--name value` pair are no
 
 - `play_mode_play` and `play_mode_stop` ask `play_mode_status` until the change of mode has finished, domain reload included, and print that status. If the Editor did not enter play mode (compile errors, for example), the call prints `error [play_refused]` with the reason and exits 1.
 - A call that returns a job id waits for the job and prints its result.
-- `--wait-timeout <seconds>` sets how long to wait: 60 seconds for play mode and 120 for a job by default. The work goes on in the Editor when the wait runs out, and the call exits 4.
+- When `asset_refresh` sets off a script compile, the call waits for the compile and the domain reload to end. If the scripts do not compile, it prints `error [compile_failed]` and exits 1.
+- `--wait-timeout <seconds>` sets how long to wait: 60 seconds for play mode, 120 for a job and 300 for a compile by default. The work goes on in the Editor when the wait runs out, and the call exits 4.
 - `--no-wait` prints the first answer and returns.
 
 JSON is indented in a terminal and packed when the output is piped or redirected. `--compact` packs it in a terminal too.
 
 Pass C# snippets with `--file`. Passing a snippet through both a shell and a JSON encoder loses the backslashes in its string literals. The result is a compile error inside generated source that the caller never sees. `--file` sends the snippet base64-encoded and avoids both layers.
+
+With `--bare`, `execute_code` prints only the value the snippet returned: a string without quotes or escapes, anything else as JSON. Whatever else the reply carries, such as log `output` or `unsavedScenes`, goes to stderr. A failed snippet prints nothing on stdout and exits 1.
+
+```bash
+count=$(isuzu-unity-cli call execute_code --bare --file count.cs)
+```
+
+In Bash, a pipeline exits with the code of its last command. Use `set -o pipefail`, or take the output into a variable as above, so that a failed call is not read as a success.
 
 ## Project selection
 
@@ -149,6 +159,20 @@ Work slower than `syncWaitMs` (3 seconds by default) returns a job id instead of
 `--wait` polls until the job ends and prints only its last answer. Whatever is holding the Editor up while the wait lasts — a compilation, a dialog, a main thread that has not come back — is reported on stderr. Exit codes: 0 the job completed, 1 it failed or was cancelled, 2 an option is wrong, 3 no Editor or an ambiguous one, 4 the wait timed out.
 
 `--timeout <seconds>` (300 by default) gives up waiting. The job itself keeps running in the Editor.
+
+## open
+
+`open` opens a project in Unity and returns once the Editor is ready to accept calls. Without a folder it opens the project that contains the working directory.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame"
+```
+
+It starts only the version named in `ProjectSettings/ProjectVersion.txt`. Opening a project in another version converts it, so when that version is not installed the command lists the ones that are and stops. Unity is looked for in the Hub's default install folder, the folder chosen in the Hub, and the Editors added to the Hub by hand.
+
+An Editor that already has the project open is waited for, not started again. A project without the package is not started, because its Editor would never answer.
+
+`--timeout` defaults to 600 seconds. Unity stays open when it runs out. The exit codes are those of `wait`, plus 1 when Unity closed before it was ready and 3 when the version is not installed.
 
 ## wait
 

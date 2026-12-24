@@ -288,6 +288,25 @@ namespace UnityMCP.Editor.Tools
         }
 
         [McpTool(
+            "asset_refresh",
+            "Import whatever changed on disk since the Editor last looked: assets, shaders and scripts " +
+            "written from outside Unity. Unlike asset_reimport it needs no path and leaves unchanged " +
+            "assets alone, and unlike compile_request it recompiles only when a script changed. " +
+            "'compiling' says whether that is happening: the domain reloads when it ends, and " +
+            "compile_status says whether it succeeded. The CLI waits for both before it returns.",
+            Idempotency = McpIdempotency.Unsafe)]
+        public static JObject Refresh()
+        {
+            AssetDatabase.Refresh();
+
+            return new JObject
+            {
+                ["refreshed"] = true,
+                ["compiling"] = EditorApplication.isCompiling,
+            };
+        }
+
+        [McpTool(
             "asset_reimport",
             "Reimport an asset or a whole folder. Needed after editing a file on disk outside the " +
             "Editor, and after changing importer settings.",

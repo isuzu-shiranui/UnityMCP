@@ -105,6 +105,137 @@ public sealed class CallCommandTests
         Assert.Equal("/jobs/j1", server.Requests[^1].Path);
     }
 
+    /// <summary>
+    /// A stall says nothing while the wait may still succeed, and a question that comes after one is still heard.
+    /// </summary>
+    [Fact]
+    public async Task OnlyADialogThatNeedsAnAnswerIsReportedWhileAJobRuns()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, """{"status":"success","result":{"state":"running","jobId":"j1"}}""")
+            .Enqueue(200, """{"status":"success","result":{"id":"j1","status":"running","message":"The Editor main thread has not run for 6 s; it may be importing."}}""")
+            .Enqueue(200, """{"status":"success","result":{"id":"j1","status":"running","message":"The Editor is showing a dialog \"Save?\". Nothing proceeds until it is answered; use editor_dialog_press or answer it in the Editor."}}""")
+            .Enqueue(200, """{"status":"success","result":{"id":"j1","status":"running","message":"The Editor is showing a dialog \"Save?\". Nothing proceeds until it is answered; use editor_dialog_press or answer it in the Editor."}}""")
+            .Enqueue(200, """{"status":"success","result":{"id":"j1","status":"completed","result":1}}""");
+        var (context, _, error) = Context(server);
+
+        Assert.Equal(0, await Call(context, "test_run"));
+        Assert.DoesNotContain("has not run", error.ToString());
+        Assert.Single(error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Save?", error.ToString());
+    }
+
+    [Theory]
+    [InlineData("""{"returnValue":"a \"b\"\nc"}""", "a \"b\"\nc")]
+    [InlineData("""{"returnValue":{"n":3}}""", "{\"n\":3}")]
+    [InlineData("""{"returnValue":false}""", "false")]
+    [InlineData("""{}""", "")]
+    public async Task BarePrintsOnlyTheReturnedValue(string result, string expected)
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, "{\"status\":\"success\",\"result\":" + result + "}");
+        var (context, output, error) = Context(server);
+
+        Assert.Equal(0, await Call(context, "execute_code", "--code", "return 1;", "--bare"));
+        Assert.Equal(expected, output.ToString().ReplaceLineEndings("\n").TrimEnd('\n'));
+        Assert.Equal("", error.ToString());
+        Assert.DoesNotContain("bare", server.Requests[0].Body);
+    }
+
+    [Fact]
+    public async Task BareSendsWhatElseTheSnippetReportedToStderr()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, """{"status":"success","result":{"state":"running","jobId":"j1"}}""")
+            .Enqueue(200, """{"status":"success","result":{"id":"j1","status":"completed","result":{"output":"hello","returnValue":"ok"}}}""");
+        var (context, output, error) = Context(server);
+
+        Assert.Equal(0, await Call(context, "execute_code", "--code", "return 1;", "--bare"));
+        Assert.Equal("ok", output.ToString().Trim());
+        Assert.Contains("\"output\":\"hello\"", error.ToString());
+    }
+
+    [Fact]
+    public async Task BareLeavesStdoutEmptyWhenTheSnippetFails()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(400, """{"status":"error","error":{"code":"invalid_params","message":"Compilation failed"}}""");
+        var (context, output, error) = Context(server);
+
+        Assert.Equal(1, await Program.Run(["call", "execute_code", "--code", "nope", "--bare"], context));
+        Assert.Equal("", output.ToString());
+        Assert.Contains("error [invalid_params]", error.ToString());
+    }
+
+    [Theory]
+    [InlineData("scene_save", "--bare")]
+    [InlineData("execute_code", "--bare", "--raw")]
+    [InlineData("execute_code", "--bare", "--no-wait")]
+    public async Task BareIsRefusedWhereItHasNoMeaning(params string[] argv)
+    {
+        using var server = new FakeUnityServer();
+        var (context, _, _) = Context(server);
+
+        var thrown = await Assert.ThrowsAsync<CliException>(() => Call(context, argv));
+
+        Assert.Equal(2, thrown.ExitCode);
+        Assert.Empty(server.Requests);
+    }
+
+    [Fact]
+    public async Task ARefreshThatCompilesNothingAnswersAtOnce()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, """{"status":"success","result":{"refreshed":true,"compiling":false}}""");
+        var (context, output, _) = Context(server);
+
+        Assert.Equal(0, await Call(context, "asset_refresh"));
+        Assert.Contains("\"refreshed\":true", output.ToString());
+        Assert.Single(server.Requests);
+    }
+
+    [Fact]
+    public async Task ARefreshWaitsOutTheCompileAndTheReloadItStarted()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, """{"status":"success","result":{"refreshed":true,"compiling":true}}""")
+            .Enqueue(200, """{"status":"success","result":{"isCompiling":true,"isUpdating":false,"completedAt":null}}""")
+            .EnqueueDrop()
+            .Enqueue(200, """{"status":"success","result":{"isCompiling":false,"isUpdating":false,"completedAt":"t","succeeded":true,"errorCount":0}}""");
+        var (context, output, _) = Context(server);
+
+        Assert.Equal(0, await Call(context, "asset_refresh"));
+        Assert.Contains("\"succeeded\":true", output.ToString());
+        Assert.Single(server.Requests, request => request.Path == "/tools/asset_refresh");
+    }
+
+    [Fact]
+    public async Task ARefreshWhoseScriptsDoNotCompileFailsWithTheErrors()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, """{"status":"success","result":{"refreshed":true,"compiling":true}}""")
+            .Enqueue(200, """{"status":"success","result":{"isCompiling":false,"isUpdating":false,"completedAt":"t","succeeded":false,"errorCount":1,"messages":[{"message":"CS1002"}]}}""");
+        var (context, output, error) = Context(server);
+
+        Assert.Equal(1, await Call(context, "asset_refresh"));
+        Assert.Contains("CS1002", output.ToString());
+        Assert.Contains("compile_failed", error.ToString());
+    }
+
+    /// <summary>A long import becomes a job, and the reload after it takes the job away.</summary>
+    [Fact]
+    public async Task ARefreshWhoseJobIsLostToTheReloadIsNotRepeated()
+    {
+        using var server = new FakeUnityServer()
+            .Enqueue(200, """{"status":"success","result":{"state":"running","jobId":"j1"}}""")
+            .EnqueueDrop()
+            .Enqueue(200, """{"status":"success","result":{"isCompiling":false,"isUpdating":false,"completedAt":"t","succeeded":true}}""");
+        var (context, _, _) = Context(server);
+
+        Assert.Equal(0, await Call(context, "asset_refresh"));
+        Assert.Single(server.Requests, request => request.Path == "/tools/asset_refresh");
+    }
+
     /// <summary>A call the reloading server failed before running is sent again.</summary>
     /// <remarks>A compile or play mode change a moment earlier sets off that reload, so the next call in a chain met it.</remarks>
     [Fact]

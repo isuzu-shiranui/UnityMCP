@@ -34,7 +34,7 @@ Unity 6.5 以降では `instanceId` が JSON の数値ではなく文字列で�
 | `play_mode_status` | safe | 再生中 / 一時停止中 / コンパイル中。`pending` は、`play_mode_play` か `play_mode_stop` を受け付けてから切り替えが終わるまで `"play"` か `"stop"` を返します。Play への切り替えでは、指定した一時停止の状態になり 1 フレーム進んだところで終わりです。`refused` は、直近のリクエストが受け付けられなかったとき（コンパイルエラーなど）に、そのリクエストと理由を返します。どちらもドメインリロードをまたいで保持します |
 | `project_assemblies` | safe | ロード済みアセンブリ一覧 |
 | `project_packages` | safe | UPM パッケージ一覧 |
-| `capture_screenshot` | unsafe | Game / Scene ビューや Editor パネルの画像。パネルは画面から読み取るので、Editor に重なっているものが一緒に写ります。ウィンドウを手前に出してから撮ります。`save_path` を渡すとファイルに出力します。途中のディレクトリは作成し、既存のファイルは上書きします。`focus` に写したいオブジェクトを渡すと、カメラの視野に入っていないときは撮らずに断ります。`warmup_frames` を渡すと、撮る前にその数の Editor フレームのあいだ毎フレーム 1 回カメラを描画します。Edit モードではビューが再描画されない限りカメラは描画されないので、待つだけでは時間方向のアンチエイリアスや自動露出が収束しません。ただし Edit モードでは `Time.frameCount` が進まないので、フレーム番号を使う処理は Play モードでしか収束しません。`game` と `scene` はカメラを指定した大きさで描画します。ビューと縦横比が違うと視錐台が変わり、カリングやカメラごとの履歴がビューに映るものと違ってきます。`render_at: "view"` を渡すと、ビューと同じ大きさで描画して画像だけを縮小します |
+| `capture_screenshot` | unsafe | Game / Scene ビューや Editor パネルの画像。パネルは画面から読み取るので、Editor に重なっているものが一緒に写ります。ウィンドウを手前に出してから撮ります。`save_path` を渡すとファイルに出力します。途中のディレクトリは作成し、既存のファイルは上書きします。`focus` に写したいオブジェクトを渡すと、カメラの視野に入っていないときは撮らずに断ります。`warmup_frames` を渡すと、撮る前にその数の Editor フレームのあいだ毎フレーム 1 回カメラを描画します。Edit モードではビューが再描画されない限りカメラは描画されないので、待つだけでは時間方向のアンチエイリアスや自動露出が収束しません。ただし Edit モードでは `Time.frameCount` が進まないので、フレーム番号を使う処理は Play モードでしか収束しません。`game` と `scene` はカメラを指定した大きさで描画します。ビューと縦横比が違うと視錐台が変わり、カリングやカメラごとの履歴がビューに映るものと違ってきます。`render_at: "view"` を渡すと、ビューと同じ大きさで描画して画像だけを縮小します。`position`、`look_at`（または `rotation`）、`fov` を渡すと、`game` と `scene` をその位置・向き・画角から描画します。カメラは描画のたびに元へ戻すので、呼び出しのキャンセルやドメインリロードが起きても、動いたままにはなりません |
 | `job_status` | safe | 長いコールが返した job id の状態と結果。記録は完了から10分で消え、**ドメインリロードを跨ぐと残りません**。そのため「終わった job」と「リロードで中断された job」は区別できず、どちらも見つからないと答えます。自分の仕事がリロードを起こす job（アセットを保存する設定変更・再コンパイル・Play Mode 開始）は必ずこうなるので、job を追わずに、変えたはずのものを読み直して確かめます |
 | `job_wait` | safe | job が終わるまで待って結果を返す。`job_status` を繰り返し呼ぶ代わりに使います。`timeout_seconds`（既定 25、最大 50）で待ちを打ち切ると `status` が `running` のまま返り、何が Editor を止めているかを添えます。そのときはもう一度呼んでください。上限が 50 秒なのは、多くの MCP クライアントが 1 回のリクエストを 60 秒で打ち切るためです |
 | `job_cancel` | unsafe | まだ始まっていない job を取り消す。メインスレッドで実行中の処理は止められません。そのときは `cancelled: false` と `outcome: already_started` が返り、副作用は起きるものとして扱ってください |
@@ -73,7 +73,8 @@ Unity 6.5 以降では `instanceId` が JSON の数値ではなく文字列で�
 | `asset_create_folder` | unsafe | フォルダー作成（親も作る、冪等） |
 | `asset_move` | unsafe | 移動・リネーム（GUID を維持） |
 | `asset_delete` | unsafe | 削除。OS のゴミ箱へ移動するので、通常はそこから戻せます。フォルダーを渡すと配下すべてが対象です |
-| `asset_reimport` | unsafe | 再インポート |
+| `asset_refresh` | unsafe | ディスク上で変わったアセット・シェーダー・スクリプトを取り込みます。パスは要りません。スクリプトが変わっていたときだけ再コンパイルが始まり、レスポンスの `compiling` が true になります。CLI から呼ぶと、コンパイルとドメインリロードの終わりまで待って成否を返します |
+| `asset_reimport` | unsafe | 指定したアセットかフォルダーを、変わっていなくても再インポートします |
 | `asset_export_package` | unsafe | 指定したアセットを `.unitypackage` に書き出します。`.meta` ごと入るので、読み込み直すと GUID が戻り、そのアセットを指していた参照も残ります。マテリアルの一括変換やスプライトの再スライスのように参照を壊しうる操作の前に、退避を取る用途で使えます。書き出し先はプロジェクトの外なので `destination` は必須で、既にファイルがあるときは `overwrite` を渡さない限り残します。書き出しは一時ファイルに行ってから置き換えるので、失敗したときは前のファイルがそのまま残ります。`include_dependencies` は参照グラフをすべて辿るため、キャラクター1体でプロジェクトの大半に届くことがあります。レスポンスは実際に書けたバイト数を返します |
 | `scene_open` | unsafe | シーンを開く（未保存があれば拒否） |
 | `scene_save` | unsafe | 保存。`path` を渡すと Save As になります。コピーを書き出すのではなく、開いているシーンがそのパスに切り替わります |
@@ -105,6 +106,7 @@ Unity 6.5 以降では `instanceId` が JSON の数値ではなく文字列で�
 
 | ツール | 冪等性 | 用途 |
 |---|---|---|
+| `render_sheet` | unsafe | 複数の画像を 1 枚に並べます。`crop`（左上を原点とする 0〜1 の `x`・`y`・`width`・`height`）を渡すと、どの画像からも同じ部分を切り抜いて並べるので、小さな違いを拡大して見比べられます。1 枚だけ渡せば切り抜きと拡大・縮小になります。`cell_width` は 1 枚ぶんの幅です。Python などの外部ツールは要りません |
 | `render_compare` | safe | 2枚のキャプチャの差を数値で返す（差分ピクセル数・平均/最大デルタ・バウンディングボックス・グリッド） |
 | `render_capture_ab` | unsafe | そのままの状態で 1 枚撮り、指定したオブジェクトを隠してもう 1 枚撮って、何が変わったかと、何もしなくてもどれだけ変わるかを一緒に返します。止まっているつもりのシーンでも 2 枚は一致しません。アニメーション、水面、パーティクル、時間方向のアンチエイリアスはフレームごとに動くので、その動きより小さい差には意味がありません。これは 2 枚の絵を見比べても分からない判断です。オブジェクトはレスポンスを返す前に戻します。コールが取り消されたときもドメインリロードが起きたときも戻ります（`execute_code` で隠した場合、Editor が止まると隠れたままになります）。PNG を 3 枚 `save_path_prefix` の下に書きます。`settle_frames` は、シーンを変えてから撮るまでに通す Editor のフレーム数で、そのあいだ毎フレーム 1 回カメラを描画します（1〜300）。`hide` の代わりに `change_code` と `restore_code` を渡すと、マテリアルのプロパティやライトなど、オブジェクトを隠す以外の変更を比べられます。どちらも 1 枚目を撮る前にコンパイルし、`restore_code` は最後に撮ったあと、取り消されたとき、ドメインリロードが起きたときに実行します。`render_at` は `capture_screenshot` と同じです |
 | `render_capture_buffer` | unsafe | 描画パイプラインが途中で作るバッファを画像として保存します。`depth` / `normals` / `motion` / `opaque` のいずれか。泡・霧・輪郭線などのパスが実際に読んでいるのはこちらで、画面に見えているシルエットとは限りません。深度は灰色の濃淡と、写っている最短・最長の距離（メートル）で返るので、ピクセルの値を距離に戻せます。灰色 0 は遠平面で、そこには何も描かれていません。パイプラインがそのバッファを作っていないときは、有効にする設定の名前を挙げて断ります（そのまま撮ると全ピクセル 0 の画像になり、深度では「何も無いシーン」に見えてしまうため）。スクリプタブルレンダーパイプライン専用です |
@@ -204,7 +206,7 @@ Recorder は Timeline のトラックとして扱います。フレームレー�
 
   アセットは OS のゴミ箱へ移動し、フォルダーを渡した場合は配下すべてが移動します。GameObject は Undo で戻せます。ただし未保存シーンへの上書きは拒否します。これだけは Undo でも戻せないためです。
 - `gameobject_set_transform` は RectTransform も動かしますが、書き込むのは `localPosition` です。そのため `m_AnchoredPosition` の値は 1 回分遅れて追いつきます。書き込んだ直後に `inspect_read` で読み直すと、実際には動いているのに古い値が返ります。読み直して確かめるなら `reflect_read` を使うか、1 コール置いてください。
-- `execute_code` のコードはメソッドの本体に置かれるので、using ディレクティブを書くとコンパイルエラーになります。`System`、`System.Collections`、`System.Collections.Generic`、`System.Linq`、`System.Reflection`、`System.Threading.Tasks`、`UnityEngine`、`UnityEditor`、`UnityEngine.SceneManagement`、`UnityEditor.SceneManagement` は最初から取り込まれています。`Object` は `UnityEngine.Object` を指します。それ以外の型は `UnityEngine.Rendering.Volume` のように完全な形で書いてください。
+- `execute_code` のコードはメソッドの本体に置かれるので、using ディレクティブを書くとコンパイルエラーになります。`System`、`System.Collections`、`System.Collections.Generic`、`System.IO`、`System.Linq`、`System.Reflection`、`System.Threading.Tasks`、`UnityEngine`、`UnityEditor`、`UnityEngine.SceneManagement`、`UnityEditor.SceneManagement` は最初から取り込まれています。`Object` は `UnityEngine.Object` を指します。それ以外の型は `UnityEngine.Rendering.Volume` のように完全な形で書いてください。
 - `execute_code` は Undo の対象になりません。オーサリングは専用ツールを使ってください。
 - `execute_code` のスニペットがシーンを保存したあと、そのシーンに保存されていない変更が残ったときは、応答の `unsavedScenes` にそのシーンのパスが入ります。`Undo.RecordObject` で記録した変更は、スニペットが保存する前に書き込まれます。
 - `execute_code` ではスニペット本体で await を使えます。`McpSnippet.NextFrame()`、`Frames(n)`、`Until(condition, timeoutSeconds)` と取り消しの仕様は [async とフレーム待ち](async-snippets.md) を参照してください。

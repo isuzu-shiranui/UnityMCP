@@ -18,7 +18,8 @@ public static class WaitCommand
     public static async Task<int> Run(
         ParsedArgs parsed,
         CommandContext context,
-        int pollIntervalMs = 250)
+        int pollIntervalMs = 250,
+        Func<string?>? gaveUp = null)
     {
         var timeout = Seconds(parsed.Option("timeout"), 300);
         var raw = parsed.HasFlag("raw");
@@ -47,6 +48,13 @@ public static class WaitCommand
                     // Not open yet, or between the descriptor a reload removes and the one it
                     // writes. Several Editors to choose from is the one refusal waiting cannot fix.
                     why = e.Message;
+
+                    if (instance is null && gaveUp?.Invoke() is { } reason)
+                    {
+                        context.Err.WriteLine(reason);
+                        return 1;
+                    }
+
                     await Task.Delay(pollIntervalMs, deadline.Token);
                     continue;
                 }
@@ -181,7 +189,7 @@ public static class WaitCommand
         message.Contains("Several Editors", StringComparison.Ordinal)
         || message.Contains("more than one", StringComparison.OrdinalIgnoreCase);
 
-    private static double Seconds(string? value, double fallback)
+    internal static double Seconds(string? value, double fallback)
     {
         if (value is null)
         {

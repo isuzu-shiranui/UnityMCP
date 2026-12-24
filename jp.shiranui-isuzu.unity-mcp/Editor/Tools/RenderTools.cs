@@ -602,6 +602,206 @@ namespace UnityMCP.Editor.Tools
         }
 
         [McpTool(
+            "render_sheet",
+            "Put several images side by side in one picture, or enlarge a part of one. Looking at one " +
+            "sheet costs less than opening each picture, and nothing outside Unity is needed to make " +
+            "it. 'crop' cuts the same part out of every image, which is how a small difference " +
+            "between captures is seen. render_compare measures a difference; this shows it.",
+            Idempotency = McpIdempotency.Unsafe)]
+        public static JObject Sheet(
+            [McpArg("paths", "PNG or JPG files, in reading order.", Required = true)]
+            string[] paths = null,
+            [McpArg("columns", "Images per row. Omit for one row up to three images, and a square-ish " +
+                               "sheet beyond that.")]
+            int? columns = null,
+            [McpArg("cell_width", "Width of each image on the sheet, in pixels. A smaller source is " +
+                                  "enlarged without smoothing, so its pixels stay visible.")]
+            int cellWidth = 480,
+            [McpArg("crop", "Part of each image to show: x, y, width and height as fractions from 0 to 1, " +
+                            "from the top left corner. A field left out is 0 for x and y, and the rest " +
+                            "of the image for width and height.")]
+            JObject crop = null,
+            [McpArg("save_path", "Write the PNG here and return the path instead of the image.")]
+            string savePath = null)
+        {
+            if (paths == null || paths.Length == 0)
+            {
+                throw new McpToolException("invalid_params", "'paths' needs at least one image.");
+            }
+
+            if (columns < 1 || cellWidth < 1)
+            {
+                throw new McpToolException("invalid_params", "'columns' and 'cell_width' must be at least 1.");
+            }
+
+            var region = SheetRegion(crop);
+            var perRow = Math.Min(
+                columns ?? (paths.Length <= 3 ? paths.Length : (int)Math.Ceiling(Math.Sqrt(paths.Length))),
+                paths.Length);
+            var width = perRow * (long)cellWidth + (perRow - 1) * SheetGap;
+
+            // Before any image is read: the width is known from the arguments alone.
+            RefuseOversizedSheet(width, 1);
+
+            var cells = new List<(Color32[] Pixels, int Height)>();
+
+            foreach (var path in paths)
+            {
+                var source = LoadPng(path, "paths");
+
+                try
+                {
+                    cells.Add(SheetCell(source, region, cellWidth));
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(source);
+                }
+            }
+
+            var rowHeights = Enumerable.Range(0, (cells.Count + perRow - 1) / perRow)
+                .Select(row => cells.Skip(row * perRow).Take(perRow).Max(cell => cell.Height))
+                .ToArray();
+            var height = rowHeights.Sum(h => (long)h) + (rowHeights.Length - 1) * SheetGap;
+            RefuseOversizedSheet(width, height);
+
+            var sheet = new Texture2D((int)width, (int)height, TextureFormat.RGB24, false);
+
+            try
+            {
+                sheet.SetPixels32(Enumerable.Repeat(new Color32(255, 255, 255, 255), (int)(width * height)).ToArray());
+                var top = 0;
+
+                for (var row = 0; row < rowHeights.Length; row++)
+                {
+                    for (var column = 0; column < perRow && row * perRow + column < cells.Count; column++)
+                    {
+                        var (pixels, cellHeight) = cells[row * perRow + column];
+                        // Texture rows count up from the bottom.
+                        sheet.SetPixels32(
+                            column * (cellWidth + SheetGap), (int)height - top - cellHeight,
+                            cellWidth, cellHeight, pixels);
+                    }
+
+                    top += rowHeights[row] + SheetGap;
+                }
+
+                var result = ScreenshotCapture.Deliver(
+                    sheet.EncodeToPNG(), "sheet", (int)width, (int)height, savePath);
+                result.Remove("note");
+                result["columns"] = perRow;
+                return result;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(sheet);
+            }
+        }
+
+        private const int SheetGap = 8;
+        private const int MaxSheetEdge = 4096;
+
+        private static void RefuseOversizedSheet(long width, long height)
+        {
+            if (width > MaxSheetEdge || height > MaxSheetEdge)
+            {
+                throw new McpToolException(
+                    "invalid_params",
+                    $"The sheet would pass {MaxSheetEdge} pixels ({width}x{height}). Lower 'cell_width', change " +
+                    "'columns', or pass fewer images.");
+            }
+        }
+
+        private static Rect SheetRegion(JObject crop)
+        {
+            float Field(string name, float fallback)
+            {
+                var token = crop?[name];
+
+                if (token == null || token.Type == JTokenType.Null)
+                {
+                    return fallback;
+                }
+
+                if (token.Type != JTokenType.Float && token.Type != JTokenType.Integer)
+                {
+                    throw new McpToolException("invalid_params", $"'crop.{name}' must be a number, not {token.Type}.");
+                }
+
+                return token.Value<float>();
+            }
+
+            var unknown = crop?.Properties()
+                .FirstOrDefault(p => p.Name != "x" && p.Name != "y" && p.Name != "width" && p.Name != "height");
+
+            if (unknown != null)
+            {
+                throw new McpToolException(
+                    "invalid_params", $"'crop' has x, y, width and height, not '{unknown.Name}'.");
+            }
+
+            var x = Field("x", 0f);
+            var y = Field("y", 0f);
+            var region = new Rect(x, y, Field("width", 1f - x), Field("height", 1f - y));
+
+            // Written so that NaN fails it too.
+            if (!(region.x >= 0f && region.y >= 0f && region.width > 0f && region.height > 0f
+                  && region.xMax <= 1.0001f && region.yMax <= 1.0001f))
+            {
+                throw new McpToolException(
+                    "invalid_params", "'crop' takes fractions of the image, and the part it names has to lie inside it.");
+            }
+
+            return region;
+        }
+
+        /// <summary>Scales one region to a cell, averaging when it shrinks and repeating pixels when it grows.</summary>
+        private static (Color32[] Pixels, int Height) SheetCell(Texture2D source, Rect region, int cellWidth)
+        {
+            var left = Mathf.Min(Mathf.RoundToInt(region.x * source.width), source.width - 1);
+            var top = Mathf.Min(Mathf.RoundToInt(region.y * source.height), source.height - 1);
+            var width = Mathf.Clamp(Mathf.RoundToInt(region.width * source.width), 1, source.width - left);
+            var height = Mathf.Clamp(Mathf.RoundToInt(region.height * source.height), 1, source.height - top);
+            var scaledHeight = Math.Max(1L, (long)Math.Round((double)height * cellWidth / width));
+            RefuseOversizedSheet(cellWidth, scaledHeight);
+            var cellHeight = (int)scaledHeight;
+            var bottom = source.height - top - height;
+            var from = source.GetPixels32();
+            var to = new Color32[cellWidth * cellHeight];
+
+            for (var y = 0; y < cellHeight; y++)
+            {
+                var y0 = (int)((long)y * height / cellHeight);
+                var y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * height / cellHeight));
+
+                for (var x = 0; x < cellWidth; x++)
+                {
+                    var x0 = (int)((long)x * width / cellWidth);
+                    var x1 = Math.Max(x0 + 1, (int)((long)(x + 1) * width / cellWidth));
+                    long r = 0, g = 0, b = 0;
+
+                    for (var sy = y0; sy < y1; sy++)
+                    {
+                        var line = (bottom + sy) * source.width + left;
+
+                        for (var sx = x0; sx < x1; sx++)
+                        {
+                            var pixel = from[line + sx];
+                            r += pixel.r;
+                            g += pixel.g;
+                            b += pixel.b;
+                        }
+                    }
+
+                    var count = (long)(y1 - y0) * (x1 - x0);
+                    to[y * cellWidth + x] = new Color32((byte)(r / count), (byte)(g / count), (byte)(b / count), 255);
+                }
+            }
+
+            return (to, cellHeight);
+        }
+
+        [McpTool(
             "render_compare",
             "Compare two captured images and report how they differ, in numbers. Use this instead of " +
             "looking at both pictures: capture with save_path, toggle the thing under test, capture " +

@@ -291,5 +291,70 @@ namespace UnityMCP.Editor.Tests
 
             Assert.That(LiveTextureCount(), Is.EqualTo(baseline));
         }
+
+        [Test]
+        public void ASheetPlacesImagesInReadingOrderAndCutsTheSamePartFromEach()
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "unity-mcp-sheet-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+
+            try
+            {
+                // Top left quarter in the given colour, the rest black.
+                string Write(string name, Color32 colour)
+                {
+                    var texture = new Texture2D(4, 4, TextureFormat.RGB24, false);
+                    var pixels = new Color32[16];
+
+                    for (var i = 0; i < 16; i++)
+                    {
+                        pixels[i] = i % 4 < 2 && i / 4 >= 2 ? colour : new Color32(0, 0, 0, 255);
+                    }
+
+                    texture.SetPixels32(pixels);
+                    var path = Path.Combine(folder, name);
+                    File.WriteAllBytes(path, texture.EncodeToPNG());
+                    UnityEngine.Object.DestroyImmediate(texture);
+                    return path;
+                }
+
+                var red = Write("r.png", new Color32(255, 0, 0, 255));
+                var green = Write("g.png", new Color32(0, 255, 0, 255));
+                var blue = Write("b.png", new Color32(0, 0, 255, 255));
+                var target = Path.Combine(folder, "sheet.png");
+
+                var result = RenderTools.Sheet(
+                    new[] { red, green, blue }, columns: 2, cellWidth: 10,
+                    crop: new JObject { ["width"] = 0.5f, ["height"] = 0.5f }, savePath: target);
+
+                Assert.That(result["width"].Value<int>(), Is.EqualTo(28));
+                Assert.That(result["height"].Value<int>(), Is.EqualTo(28));
+
+                var sheet = new Texture2D(2, 2);
+                sheet.LoadImage(File.ReadAllBytes(target));
+
+                try
+                {
+                    Assert.That((Color32)sheet.GetPixel(5, 22), Is.EqualTo(new Color32(255, 0, 0, 255)), "top left");
+                    Assert.That((Color32)sheet.GetPixel(23, 22), Is.EqualTo(new Color32(0, 255, 0, 255)), "top right");
+                    Assert.That((Color32)sheet.GetPixel(5, 5), Is.EqualTo(new Color32(0, 0, 255, 255)), "bottom left");
+                    Assert.That((Color32)sheet.GetPixel(23, 5), Is.EqualTo(new Color32(255, 255, 255, 255)), "empty cell");
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(sheet);
+                }
+
+                Assert.Throws<McpToolException>(() => RenderTools.Sheet(new[] { red }, cellWidth: 5000));
+                Assert.Throws<McpToolException>(
+                    () => RenderTools.Sheet(new[] { red }, crop: new JObject { ["x"] = 0.8f, ["width"] = 0.5f }));
+                Assert.Throws<McpToolException>(
+                    () => RenderTools.Sheet(new[] { red }, crop: new JObject { ["w"] = 0.5f }));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
     }
 }

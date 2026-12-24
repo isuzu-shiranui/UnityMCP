@@ -129,7 +129,7 @@ Arguments and caveats for each tool are under [Rendering and shaders](docs/en/to
 
 ## Tools
 
-The [tool reference](docs/en/tools.md) lists 111 tools. That count includes the conditional ones that appear only when the Timeline, Recorder or Test Framework packages are present.
+The [tool reference](docs/en/tools.md) lists 113 tools. That count includes the conditional ones that appear only when the Timeline, Recorder or Test Framework packages are present.
 
 There are tools for diagnostics (console, `Editor.log`, compile status, tests, scene hierarchy, asset reads), authoring (create and change GameObjects, components, assets, scenes, prefabs and Animator Controllers), rendering, Timeline and Recorder, builds, running a C# snippet, and synthesizing Editor input. An authoring call collapses into a single undo step.
 

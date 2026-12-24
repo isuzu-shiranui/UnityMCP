@@ -20,6 +20,9 @@ public static class Usage
           jobs [id]                      List background jobs, show one, or wait for one to end
           wait                           Return once the Editor is open and would answer a call:
                                          not compiling, not importing, not held by a dialog
+          open [folder]                  Open a project in the Unity version it was saved with and
+                                         return once it would answer a call. Without a folder,
+                                         the project around the working directory
           mcp-stdio                      Bridge stdio to the Editor's MCP endpoint (for MCP clients)
 
           setup                          Register with an MCP client and install the skill
@@ -39,10 +42,15 @@ public static class Usage
           --file <path>                  For execute_code: read the snippet from a file and
                                          send it base64-encoded, so nothing can mangle it.
                                          --file - reads it from standard input
+          --bare                         For execute_code: print only the returned value, a
+                                         string without quotes or escapes. Anything else the
+                                         snippet reported, its log output included, goes to
+                                         stderr, and a failure prints nothing on stdout
           --no-wait                      Return the first answer. By default a call waits for
-                                         play mode to finish changing and for a job to end
+                                         play mode to finish changing, for a job to end and
+                                         for the compile asset_refresh started
           --wait-timeout <seconds>       How long that wait lasts (60 for play mode, 120 for a
-                                         job); running out exits 4 while the work goes on, 5
+                                         job, 300 for a compile); running out exits 4 while the work goes on, 5
                                          when a dialog is waiting for an answer, 6 when the
                                          Editor is compiling, importing or inside another call
 
@@ -104,6 +112,15 @@ public static class Usage
           Exit codes: 0 ready, 2 an option is wrong, 3 no Editor appeared or several to choose
           from, 4 not ready in time, 5 a dialog is waiting for an answer (stderr names it, and
           editor_dialog_press answers it), 6 still compiling, importing or inside a call.
+
+        OPEN OPTIONS
+          --timeout <seconds>            Give up waiting after this long; defaults to 600. Unity
+                                         stays open
+          --raw                          Print the Editor's health report instead of the summary
+
+          An Editor that already has the project open is waited for, not started again. Exit
+          codes are those of wait, plus 1 when Unity closed before it was ready and 3 when the
+          version the project needs is not installed.
 
         WHEN A WAIT RUNS OUT
           4                              Nothing visibly wrong; the work goes on. Wait again
@@ -178,9 +195,11 @@ public static class Usage
           isuzu-unity-cli call play_mode_status
           isuzu-unity-cli call console_read_logs --type error --limit 20
           isuzu-unity-cli call scene_browse_hierarchy --json '{"name":"Player","limit":5}'
-          isuzu-unity-cli call execute_code --file snippet.cs
+          isuzu-unity-cli call execute_code --file snippet.cs --bare
+          isuzu-unity-cli call asset_refresh
           isuzu-unity-cli jobs execute_code-3f2a-1 --wait
           isuzu-unity-cli wait --timeout 600
+          isuzu-unity-cli open /work/MyGame
           isuzu-unity-cli update --dry-run
           isuzu-unity-cli update
           isuzu-unity-cli doctor --fix

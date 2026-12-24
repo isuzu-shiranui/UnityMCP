@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+- `asset_refresh` imports whatever changed on disk, without a path. When a script changed, the CLI waits for the compile and the domain reload to finish, and exits 1 with `error [compile_failed]` if it does not compile.
+- `call execute_code --bare` prints only the snippet's return value: a string without quotes or escapes, anything else as JSON. Log output and the other fields of the reply go to stderr, and a failed snippet leaves stdout empty.
+- `capture_screenshot` takes `position`, `look_at`, `rotation` and `fov` to render the game or scene view from another viewpoint. The camera is restored after every render, including each of the `warmup_frames`, so a cancelled call or a domain reload cannot leave it moved.
+- `isuzu-unity-cli open [folder]` opens a project in the Unity version it was saved with and returns once the Editor is ready to accept calls. It never falls back to another version, waits for an Editor that already has the project open instead of starting a second one, and ends at once if Unity closes before it is ready.
+- `execute_code` snippets have `System.IO` imported, so `File` and `Path` no longer need the full name.
+- `render_sheet` puts several images side by side on one sheet and can crop the same region from each, so captures can be compared by eye without Python or any other tool outside Unity.
+
+### Changed
+- The agent skill has a Bash template beside the PowerShell one. It stops at the first failed call, including one whose output goes through a pipe, which Bash otherwise reads as a success.
+- The agent skill checks a recorded movie with Unity's own `VideoPlayer` instead of ffmpeg, and tells the agent not to reach for Python or jq. Nothing outside the CLI and the package has to be installed.
+- `call` no longer reports a stalled main thread or a progress window while it waits for a job. If the wait runs out, it still says what held the Editor.
+
+### Fixed
+- On Windows, `--project <path>` and the working directory did not match an Editor opened through an 8.3 short path such as `C:/Users/LONGNA~1/...`, which is what `%TEMP%` holds for a long user name. `wait` then ran until its timeout with the Editor open.
+- `call` reported only the first thing that held the Editor while it waited, so a dialog that opened after a stall was not mentioned until the wait ran out. A dialog that needs an answer is now reported as soon as it appears.
+
 ## [4.5.0] - 2026-12-21
 
 ### Added
