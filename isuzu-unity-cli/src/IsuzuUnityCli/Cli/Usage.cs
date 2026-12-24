@@ -22,7 +22,10 @@ public static class Usage
                                          not compiling, not importing, not held by a dialog
           open [folder]                  Open a project in the Unity version it was saved with and
                                          return once it would answer a call. Without a folder,
-                                         the project around the working directory
+                                         the project around the working directory. --headless
+                                         opens it without a window
+          close [folder]                 Close the Editor that has a project open and return once
+                                         Unity has gone. Refuses over unsaved changes
           mcp-stdio                      Bridge stdio to the Editor's MCP endpoint (for MCP clients)
 
           setup                          Register with an MCP client and install the skill
@@ -114,6 +117,8 @@ public static class Usage
           editor_dialog_press answers it), 6 still compiling, importing or inside a call.
 
         OPEN OPTIONS
+          --headless                     Open without a window. There is no Scene view or panel to
+                                         capture; the game view renders. Close it when done
           --timeout <seconds>            Give up waiting after this long; defaults to 600. Unity
                                          stays open
           --raw                          Print the Editor's health report instead of the summary
@@ -121,6 +126,16 @@ public static class Usage
           An Editor that already has the project open is waited for, not started again. Exit
           codes are those of wait, plus 1 when Unity closed before it was ready and 3 when the
           version the project needs is not installed.
+
+        CLOSE OPTIONS
+          --discard                      Close although there are unsaved changes, and lose them
+          --timeout <seconds>            Give up waiting after this long; defaults to 120. Unity
+                                         is never killed
+
+          The project is the folder, --project, or the one around the working directory. The only
+          Editor running is not taken for it. Exit codes: 0 closed, 1 refused, 2 an option is
+          wrong or no project was named, 3 no Editor has it open, 4 still running, 5 a dialog is
+          waiting for an answer, 6 compiling, importing or inside a call.
 
         WHEN A WAIT RUNS OUT
           4                              Nothing visibly wrong; the work goes on. Wait again
@@ -200,6 +215,8 @@ public static class Usage
           isuzu-unity-cli jobs execute_code-3f2a-1 --wait
           isuzu-unity-cli wait --timeout 600
           isuzu-unity-cli open /work/MyGame
+          isuzu-unity-cli open /work/MyGame --headless
+          isuzu-unity-cli close /work/MyGame
           isuzu-unity-cli update --dry-run
           isuzu-unity-cli update
           isuzu-unity-cli doctor --fix

@@ -69,7 +69,8 @@ namespace UnityMCP.Editor.Core
             int preferredPort,
             string token,
             string protocolVersion,
-            string[] mcpProtocolVersions)
+            string[] mcpProtocolVersions,
+            bool headless)
         {
             try
             {
@@ -89,6 +90,7 @@ namespace UnityMCP.Editor.Core
                     ["endpoint"] = $"http://127.0.0.1:{port}",
                     ["mcpUrl"] = $"http://127.0.0.1:{port}/mcp",
                     ["mcpProtocolVersions"] = new JArray(mcpProtocolVersions ?? Array.Empty<string>()),
+                    ["headless"] = headless,
                 };
 
                 WriteSecret(PathFor(projectPath), payload.ToString(Formatting.Indented));

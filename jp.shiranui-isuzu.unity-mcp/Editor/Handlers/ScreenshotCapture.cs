@@ -378,7 +378,10 @@ namespace UnityMCP.Editor.Handlers
 
                 if (sceneView == null || sceneView.camera == null)
                 {
-                    error = "No active scene view found";
+                    error = Application.isBatchMode
+                        ? "No active scene view found. A headless Editor has none: capture view 'game', with "
+                          + "'position' and 'look_at' for another viewpoint."
+                        : "No active scene view found";
                     return null;
                 }
 

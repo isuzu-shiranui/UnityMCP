@@ -127,7 +127,7 @@ Editor が複数起動しているときは `--project <name>` で選びます�
 
 ## ツール
 
-[ツール一覧](docs/tools.md) には 113 件のツールがあります。この数には、Timeline / Recorder / Test Framework のパッケージがあるときだけ現れる条件付きのツールを含みます。
+[ツール一覧](docs/tools.md) には 114 件のツールがあります。この数には、Timeline / Recorder / Test Framework のパッケージがあるときだけ現れる条件付きのツールを含みます。
 
 診断（コンソール、`Editor.log`、コンパイル状態、テスト、シーンヒエラルキー、アセットの読み取り）、オーサリング（GameObject・コンポーネント・アセット・シーン・Prefab・Animator Controller の作成と変更）、描画、Timeline / Recorder、ビルド、C# スニペットの実行、Editor への入力シミュレーションがあります。オーサリングのツールは、コール 1 回が Undo 1 操作にまとまります。
 

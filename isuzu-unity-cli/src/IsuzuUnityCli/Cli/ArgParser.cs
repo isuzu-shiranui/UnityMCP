@@ -79,6 +79,8 @@ public static class ArgParser
             ["setup"] = new HashSet<string>(StringComparer.Ordinal) { "mcp", "no-skill" },
             ["uninstall"] = new HashSet<string>(StringComparer.Ordinal) { "yes", "no-skill" },
             ["doctor"] = new HashSet<string>(StringComparer.Ordinal) { "fix" },
+            ["open"] = new HashSet<string>(StringComparer.Ordinal) { "headless" },
+            ["close"] = new HashSet<string>(StringComparer.Ordinal) { "discard" },
         };
 
     private static bool IsValueless(string command, string name) =>

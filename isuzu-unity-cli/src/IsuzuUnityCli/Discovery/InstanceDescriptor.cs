@@ -20,6 +20,9 @@ public sealed class InstanceDescriptor : IProjectLike
     public int Pid { get; set; }
     public string ProtocolVersion { get; set; } = "";
 
+    /// <summary>Opened without a window, so it has no Scene view or panel to capture.</summary>
+    public bool Headless { get; set; }
+
     public string Endpoint
     {
         get => WithHostOverride(_endpoint);

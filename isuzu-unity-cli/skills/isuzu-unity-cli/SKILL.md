@@ -144,6 +144,8 @@ return new { cameraObjectActive = cam.gameObject.activeInHierarchy, cameraEnable
 |---|---|
 | A job (an id from MCP, or exit code 4 here) | `isuzu-unity-cli jobs <id> --wait` in a background shell; it ends when the job does |
 | A project that is not open yet | `isuzu-unity-cli open <folder>`: starts the Unity version the project names, or finds the Editor that already has it open, and returns when it is ready |
+| A project to work in without a window | `isuzu-unity-cli open <folder> --headless`: `--view game` captures work (`--position`, `--look_at`), the Scene view and panels do not exist |
+| Unity to close | `isuzu-unity-cli close <folder>`: refuses over unsaved changes. Close every Editor you opened headless when you are done, and no Editor you did not open |
 | Unity to open, or to finish reloading | `isuzu-unity-cli wait` (add `--timeout 600` for a first import) |
 | Scripts to compile | `u verify` |
 | Files edited outside Unity | `u call asset_refresh`: imports what changed, and when a script changed also waits for the compile and fails if it does not compile. `asset_reimport --path <path>` forces one that did not change |

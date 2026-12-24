@@ -7,6 +7,8 @@
 - `call execute_code --bare` prints only the snippet's return value: a string without quotes or escapes, anything else as JSON. Log output and the other fields of the reply go to stderr, and a failed snippet leaves stdout empty.
 - `capture_screenshot` takes `position`, `look_at`, `rotation` and `fov` to render the game or scene view from another viewpoint. The camera is restored after every render, including each of the `warmup_frames`, so a cancelled call or a domain reload cannot leave it moved.
 - `isuzu-unity-cli open [folder]` opens a project in the Unity version it was saved with and returns once the Editor is ready to accept calls. It never falls back to another version, waits for an Editor that already has the project open instead of starting a second one, and ends at once if Unity closes before it is ready.
+- `isuzu-unity-cli open --headless` opens a project without a window and supports every tool that does not need one: compilation, tests, Play mode, C#, and Game view captures. It uses almost no CPU while idle. If scripts fail to compile, Unity does not start headless and the command prints the errors.
+- `isuzu-unity-cli close [folder]` closes the Unity Editor that has a project open and returns once the process has exited. It refuses to close when there are unsaved changes unless `--discard` is passed, never force-kills the process, and never targets an Editor simply because it is the only one running. The tool behind it is `editor_quit`.
 - `execute_code` snippets have `System.IO` imported, so `File` and `Path` no longer need the full name.
 - `render_sheet` puts several images side by side on one sheet and can crop the same region from each, so captures can be compared by eye without Python or any other tool outside Unity.
 

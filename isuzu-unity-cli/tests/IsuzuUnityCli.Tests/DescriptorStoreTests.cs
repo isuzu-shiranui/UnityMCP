@@ -70,6 +70,16 @@ public sealed class DescriptorStoreTests : IDisposable
     }
 
     [Fact]
+    public void AHeadlessEditorIsToldApart()
+    {
+        Write("a.json", Descriptor("Alpha", extra: ",\"headless\":true"));
+        Write("b.json", Descriptor("Beta", port: 27181, extra: ",\"headless\":false"));
+        Write("c.json", Descriptor("Older", port: 27182));
+
+        Assert.Equal("Alpha", Assert.Single(DescriptorStore.ReadAll([_dir]), d => d.Headless).ProjectName);
+    }
+
+    [Fact]
     public void ValidDescriptorIsRead()
     {
         Write("a.json", Descriptor("Alpha", extra: ",\"mcpUrl\":\"http://127.0.0.1:27180/mcp\",\"preferredPort\":27180,\"portMismatch\":false"));

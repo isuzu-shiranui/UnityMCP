@@ -110,7 +110,7 @@ Tham số và lưu ý của từng công cụ nằm ở mục [Rendering and sha
 
 ## Công cụ
 
-[Tài liệu công cụ (tiếng Anh)](docs/en/tools.md) liệt kê 113 công cụ. Con số này bao gồm các công cụ có điều kiện, chỉ xuất hiện khi có gói Timeline, Recorder hoặc Test Framework.
+[Tài liệu công cụ (tiếng Anh)](docs/en/tools.md) liệt kê 114 công cụ. Con số này bao gồm các công cụ có điều kiện, chỉ xuất hiện khi có gói Timeline, Recorder hoặc Test Framework.
 
 Các công cụ hỗ trợ chẩn đoán (Console, `Editor.log`, trạng thái biên dịch, kiểm thử, cấu trúc phân cấp scene, đọc asset); tạo và chỉnh sửa GameObject, component, asset, scene, prefab và Animator Controller; kết xuất; Timeline và Recorder; build; chạy đoạn mã C#; và mô phỏng thao tác trong Editor. Mỗi lần gọi công cụ tạo hoặc chỉnh sửa được gộp thành một bước Undo.
 

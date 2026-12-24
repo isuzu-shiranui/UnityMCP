@@ -191,7 +191,11 @@ namespace UnityMCP.Editor.Core
 
             this.loopWaker = new EditorLoopWaker(() => this.dispatcher.PendingCount > 0
                 || FrameSequencer.ActiveCount > 0 || SnippetExecution.ActiveCount > 0);
-            this.dispatcher.WorkQueued = this.loopWaker.Demand;
+            this.dispatcher.WorkQueued = () =>
+            {
+                HeadlessPacer.Signal();
+                this.loopWaker.Demand();
+            };
             FrameSequencer.Started += this.loopWaker.Demand;
             SnippetExecution.Started += this.loopWaker.Demand;
             this.dispatcher.Pumped = this.mainThread.MarkPumped;
@@ -464,7 +468,8 @@ namespace UnityMCP.Editor.Core
                 this.PreferredPort,
                 this.authToken,
                 ProtocolVersion,
-                McpStreamableHttpEndpoint.SupportedProtocolVersions);
+                McpStreamableHttpEndpoint.SupportedProtocolVersions,
+                Application.isBatchMode);
         }
 
         /// <summary>

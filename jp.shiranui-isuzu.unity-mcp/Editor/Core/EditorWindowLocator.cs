@@ -90,7 +90,9 @@ namespace UnityMCP.Editor.Core
             {
                 throw new McpToolException(
                     "window_not_found",
-                    $"No EditorWindow matches view '{view}'.",
+                    UnityEngine.Application.isBatchMode
+                        ? $"No EditorWindow matches view '{view}'. A headless Editor has no windows."
+                        : $"No EditorWindow matches view '{view}'.",
                     400);
             }
 

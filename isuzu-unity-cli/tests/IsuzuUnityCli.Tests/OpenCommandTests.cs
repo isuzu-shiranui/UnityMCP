@@ -17,6 +17,7 @@ public sealed class OpenCommandTests : IDisposable
     private string? _directory;
     private bool _alive = true;
     private bool _held;
+    private bool _headless;
     private Action _onStart = () => { };
 
     public OpenCommandTests()
@@ -54,8 +55,9 @@ public sealed class OpenCommandTests : IDisposable
         var host = new OpenCommand.Host(
             () => new Dictionary<string, string> { [installed] = "unity-" + installed },
             _ => _held,
-            (executable, _) =>
+            (executable, _, headless) =>
             {
+                _headless = headless;
                 _started.Add(executable);
                 _onStart();
                 return 42;
@@ -140,12 +142,63 @@ public sealed class OpenCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task HeadlessIsPassedOnAndReported()
+    {
+        using var server = Editor();
+        _onStart = () =>
+        {
+            var published = Published(server);
+            published.Headless = true;
+            _running.Add(published);
+        };
+        Write("Packages/manifest.json", "{\"dependencies\":{\"jp.shiranui-isuzu.unity-mcp\":\"4.6.0\"}}");
+
+        Assert.Equal(0, await Open("6000.0.35f1", "--headless", _root));
+        Assert.True(_headless);
+        Assert.Contains("without a window", _error.ToString());
+
+        Assert.Equal(0, await Open("6000.0.35f1", _root));
+        Assert.Contains("already open headless", _error.ToString());
+        Assert.Single(_started);
+    }
+
+    [Fact]
+    public async Task APackageThatWouldNeverAnswerHeadlessIsNotStarted()
+    {
+        async Task<string> Refusal() =>
+            (await Assert.ThrowsAsync<CliException>(() => Open("6000.0.35f1", "--headless"))).Message;
+
+        Assert.Contains("older than --headless", await Refusal());
+
+        Write("Packages/manifest.json", "{\"dependencies\":{\"jp.shiranui-isuzu.unity-mcp\":\"file:../Copy\"}}");
+        Write("Copy/Editor/Core/McpEditorInitializer.cs", "class Old {}");
+        Assert.Contains("older than --headless", await Refusal());
+        Assert.Empty(_started);
+
+        Write("Copy/Editor/Core/McpEditorInitializer.cs", "const string A = \"-unityMcpHeadless\";");
+        Assert.True(UnityEditors.AnswersHeadless(_root, PackageInstall.Read(_root)));
+    }
+
+    [Fact]
     public async Task UnityClosingBeforeItsServerStartsEndsTheWait()
     {
         _alive = false;
 
         Assert.Equal(1, await Open());
         Assert.Contains("closed before", _error.ToString());
+    }
+
+    [Fact]
+    public async Task HeadlessThatDoesNotStartNamesTheCompileErrors()
+    {
+        _alive = false;
+        Write("Packages/manifest.json", "{\"dependencies\":{\"jp.shiranui-isuzu.unity-mcp\":\"4.6.0\"}}");
+        const string Line = "Assets\\A.cs(1,2): error CS0103: The name 'x' does not exist";
+        _onStart = () => Write("Logs/isuzu-unity-cli-headless.log", $"start\n{Line}\n{Line}\nend");
+
+        Assert.Equal(1, await Open("6000.0.35f1", "--headless"));
+        Assert.Contains("(1 errors)", _error.ToString());
+        Assert.Contains(Line, _error.ToString());
     }
 
     [Fact]

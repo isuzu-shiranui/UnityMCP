@@ -1,12 +1,55 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using IsuzuUnityCli.Housekeeping;
 
 namespace IsuzuUnityCli.Discovery;
 
 /// <summary>Finds the Unity Editors the Hub installed or was told about, and starts one.</summary>
 public static class UnityEditors
 {
+    /// <summary>Asks the package to start its server in batchmode, where it otherwise does not.</summary>
+    public const string HeadlessArgument = "-unityMcpHeadless";
+
+    /// <summary>The first release of the package that knows <see cref="HeadlessArgument"/>.</summary>
+    private const string HeadlessSince = "4.6.0";
+
+    /// <summary>The log of a headless Editor. The shared Editor.log belongs to whichever Editor started last.</summary>
+    public static string HeadlessLog(string projectRoot) =>
+        Path.Combine(projectRoot, "Logs", "isuzu-unity-cli-headless.log");
+
+    /// <summary>Whether the project's package would start its server in a headless Editor.</summary>
+    /// <remarks>
+    /// An older package never does, and leaves an Editor without a window running unnoticed. A package
+    /// that is a folder on this machine is read, because its version says nothing about a working copy.
+    /// </remarks>
+    public static bool AnswersHeadless(string projectRoot, PackageInstall.Install install)
+    {
+        var folder = install switch
+        {
+            { Channel: PackageChannel.Embedded } => install.Reference,
+            { Channel: PackageChannel.Local, Reference: { } reference } =>
+                Path.GetFullPath(reference["file:".Length..], Path.Combine(projectRoot, "Packages")),
+            _ => null,
+        };
+
+        if (folder is null)
+        {
+            return install.Version is null || !ReleaseCheck.IsNewer(HeadlessSince, install.Version);
+        }
+
+        try
+        {
+            return File.ReadAllText(Path.Combine(folder, "Editor", "Core", "McpEditorInitializer.cs"))
+                .Contains(HeadlessArgument, StringComparison.Ordinal);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A local tarball, or a folder that cannot be read. Unity decides.
+            return true;
+        }
+    }
+
     /// <summary>The version a project was last saved with, or null when it does not say.</summary>
     public static string? VersionOf(string projectRoot)
     {
@@ -87,23 +130,31 @@ public static class UnityEditors
     /// The Editor must not inherit stdout. A caller that reads this command through a pipe waits
     /// until every holder of the pipe is gone, which would be when Unity closes.
     /// </remarks>
-    public static int Start(string executable, string projectRoot)
+    public static int Start(string executable, string projectRoot, bool headless)
     {
+        var arguments = new List<string> { "-projectPath", projectRoot };
+
+        if (headless)
+        {
+            var log = HeadlessLog(projectRoot);
+            Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+            arguments.AddRange(["-batchmode", HeadlessArgument, "-logFile", log]);
+        }
+
         if (OperatingSystem.IsWindows())
         {
             // Only the shell route starts a process without handing it this one's handles.
             var info = new ProcessStartInfo(executable) { UseShellExecute = true };
-            info.ArgumentList.Add("-projectPath");
-            info.ArgumentList.Add(projectRoot);
+            arguments.ForEach(info.ArgumentList.Add);
             using var editor = Process.Start(info);
             return editor?.Id ?? 0;
         }
 
         var shell = new ProcessStartInfo("/bin/sh") { RedirectStandardOutput = true };
         shell.ArgumentList.Add("-c");
-        shell.ArgumentList.Add("nohup \"$0\" -projectPath \"$1\" >/dev/null 2>&1 </dev/null & echo $!");
+        shell.ArgumentList.Add("nohup \"$0\" \"$@\" >/dev/null 2>&1 </dev/null & echo $!");
         shell.ArgumentList.Add(executable);
-        shell.ArgumentList.Add(projectRoot);
+        arguments.ForEach(shell.ArgumentList.Add);
         using var launcher = Process.Start(shell);
         return int.TryParse(launcher?.StandardOutput.ReadLine(), out var pid) ? pid : 0;
     }

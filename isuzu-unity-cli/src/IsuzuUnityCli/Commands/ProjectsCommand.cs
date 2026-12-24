@@ -14,6 +14,7 @@ public sealed class ProjectRow
     public string McpUrl { get; init; } = "";
     public int Pid { get; init; }
     public string ProtocolVersion { get; init; } = "";
+    public bool Headless { get; init; }
     public bool ContainsWorkingDirectory { get; init; }
 }
 
@@ -51,6 +52,7 @@ public static class ProjectsCommand
             McpUrl = d.McpUrlOrDefault,
             Pid = d.Pid,
             ProtocolVersion = d.ProtocolVersion,
+            Headless = d.Headless,
             ContainsWorkingDirectory = here is not null && ReferenceEquals(here, d),
         }).ToList();
 

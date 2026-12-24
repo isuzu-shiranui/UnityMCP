@@ -21,6 +21,7 @@ isuzu-unity-cli verify [...]             # recompile, test and summarise in one 
 isuzu-unity-cli jobs [id]                # list jobs, or report one by id
 isuzu-unity-cli jobs <id> --wait         # poll until it ends, then print its last answer
 isuzu-unity-cli open [<folder>]          # open a project in Unity and wait until it is ready
+isuzu-unity-cli close [<folder>]         # close that project's Unity and wait until it has gone
 isuzu-unity-cli wait [--timeout <s>]     # return once the Editor would answer a call
 isuzu-unity-cli setup [--mcp] [...]      # install the skill and register the MCP endpoint
 isuzu-unity-cli doctor [--fix]           # what is installed, where, and what is stale
@@ -173,6 +174,32 @@ It starts only the version named in `ProjectSettings/ProjectVersion.txt`. Openin
 An Editor that already has the project open is waited for, not started again. A project without the package is not started, because its Editor would never answer.
 
 `--timeout` defaults to 600 seconds. Unity stays open when it runs out. The exit codes are those of `wait`, plus 1 when Unity closed before it was ready and 3 when the version is not installed.
+
+### Headless
+
+`--headless` opens the project without a window, for automation that needs no screen and for checks behind other work.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" --headless
+isuzu-unity-cli close "/work/UnityProjects/MyGame"
+```
+
+Without windows there is no Scene view or Editor panel to capture. The game view renders, and `position` and `look_at` move its viewpoint. Dialogs are not shown, and Unity goes on with the default answer. Play mode runs at about 60 frames a second.
+
+- Unity does not start headless while scripts do not compile. `open` prints the errors and exits 1.
+- The log is `Logs/isuzu-unity-cli-headless.log` in the project.
+- The package has to be 4.6.0 or later. An older one would never answer, so `open` stops before starting Unity.
+- The Editor runs until it is closed. Use `close` when you are done.
+
+## close
+
+`close` closes the Unity that has a project open and returns once the process has gone. It works with and without a window.
+
+It refuses, and says why, when a scene, prefab or window has unsaved changes, in play mode, and during a test run. `--discard` closes anyway and loses them. Unity saves modified assets on the way out.
+
+It closes only the project given as a folder, with `--project`, or around the working directory. The only Editor running is not closed unless one of these means it.
+
+`--timeout` defaults to 120 seconds, and Unity is not killed when it runs out. Exit codes: 0 closed, 1 refused, 2 an option is wrong or no project was named, 3 no Editor has the project open, 4 not gone in time. With 5, a dialog is waiting for an answer, and 6, compiling, importing or inside another call, the request to close was not sent.
 
 ## wait
 

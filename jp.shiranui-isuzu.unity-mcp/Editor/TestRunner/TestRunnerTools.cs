@@ -41,7 +41,7 @@ namespace UnityMCP.Editor.TestRunner
         /// Statics do not survive a domain reload, and a PlayMode run causes several. The
         /// snapshot is mirrored into SessionState so it can be restored on load.
         /// </summary>
-        private const string SessionKey = "UnityMCP.LastTestRun";
+        private const string SessionKey = UnityMCP.Editor.Handlers.EditorQuit.TestRunStateKey;
 
         private static TestRunnerApi api;
 

@@ -171,16 +171,20 @@ public static class WaitCommand
             return 0;
         }
 
-        JsonOutput.Print(
-            context.Out,
-            new JsonObject
-            {
-                ["ready"] = true,
-                ["project"] = instance.ProjectName,
-                ["unity"] = Text((health as JsonObject)?["unity"]) ?? instance.UnityVersion,
-                ["waitedSec"] = Math.Round(waited.TotalSeconds, 1),
-            },
-            context.Indented);
+        var ready = new JsonObject
+        {
+            ["ready"] = true,
+            ["project"] = instance.ProjectName,
+            ["unity"] = Text((health as JsonObject)?["unity"]) ?? instance.UnityVersion,
+            ["waitedSec"] = Math.Round(waited.TotalSeconds, 1),
+        };
+
+        if (instance.Headless)
+        {
+            ready["headless"] = true;
+        }
+
+        JsonOutput.Print(context.Out, ready, context.Indented);
         return 0;
     }
 
