@@ -207,6 +207,11 @@ public static class Program
     /// </remarks>
     private static void RefuseUnknownOptions(ParsedArgs parsed)
     {
+        if (parsed.Rest.Count > 0 && parsed.Command != "open")
+        {
+            throw new CliException($"'{parsed.Command}' takes nothing after '--'. Only 'open' does, for Unity.", 2);
+        }
+
         if (!OptionsPerCommand.TryGetValue(parsed.Command, out var accepted))
         {
             return;

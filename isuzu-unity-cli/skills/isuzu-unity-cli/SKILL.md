@@ -135,15 +135,15 @@ return new { cameraObjectActive = cam.gameObject.activeInHierarchy, cameraEnable
 - A compile error names the line and column in your snippet.
 - `await` works at the top level. `McpSnippet.Frames(n)` lets the Editor update n times and
   `McpSnippet.Until(condition, seconds)` waits for a condition, so no sleep loop between calls is needed.
-- Private and internal members need reflection. When a snippet names one, the compile error gives
-  the reflection call that reaches it.
+- Private and internal members are called like public ones: `UnityEditor.VFX.VFXGraph` needs no
+  reflection. Only in snippets; the same line in a project script does not compile.
 
 ## Waiting for Unity
 
 | Waiting for | Do this |
 |---|---|
 | A job (an id from MCP, or exit code 4 here) | `isuzu-unity-cli jobs <id> --wait` in a background shell; it ends when the job does |
-| A project that is not open yet | `isuzu-unity-cli open <folder>`: starts the Unity version the project names, or finds the Editor that already has it open, and returns when it is ready |
+| A project that is not open yet | `isuzu-unity-cli open <folder>`: starts the Unity version the project names, or finds the Editor that already has it open, and returns when it is ready. Unity's own arguments go after `--` |
 | A project to work in without a window | `isuzu-unity-cli open <folder> --headless`: `--view game` captures work (`--position`, `--look_at`), the Scene view and panels do not exist |
 | Unity to close | `isuzu-unity-cli close <folder>`: refuses over unsaved changes. Close every Editor you opened headless when you are done, and no Editor you did not open |
 | Unity to open, or to finish reloading | `isuzu-unity-cli wait` (add `--timeout 600` for a first import) |

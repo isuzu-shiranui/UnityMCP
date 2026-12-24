@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
+using UnityMCP.Editor.Core;
 using UnityMCP.Editor.Handlers;
 
 namespace UnityMCP.Editor.Tests
@@ -58,29 +59,36 @@ namespace UnityMCP.Editor.Tests
             Assert.That(error, Does.Contain("2 more errors."));
         }
 
-        [Test]
-        public void InaccessibleMembersHintTheReflectionCall()
+        [TestCase("return {0}.PrivateValue;", 20)]
+        [TestCase("return {0}.PrivateMethod(7);", 7)]
+        [TestCase("var derived = new {0}Derived(); return derived.hidden;", 5)]
+        [TestCase("Func<int> later = () => {0}.PrivateMethod(3); await McpSnippet.NextFrame(); return later();", 3)]
+        public void NonPublicMembersAreCalledDirectly(string code, int expected)
         {
-            var error = (string)Run($"return {Probe}.PrivateValue;")["error"];
-            Assert.That(error, Does.Contain("Hint: typeof(").And.Contain(".GetProperty(\"PrivateValue\", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null)"));
-            error = (string)Run($"return {Probe}.PrivateMethod(1);")["error"];
-            Assert.That(error, Does.Contain(".GetMethod(\"PrivateMethod\", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null"));
-            error = (string)Run($"var derived = new {Probe}Derived(); return derived.hidden;")["error"];
-            Assert.That(error, Does.Contain($"typeof({Probe}Base).GetField(\"hidden\", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(derived)"));
+            var result = Run(code.Replace("{0}", Probe));
+
+            if (result is DeferredToolResult)
+            {
+                Assert.Pass("Compiled and started; the frame it waits for comes after the test.");
+            }
+
+            Assert.That(result["error"], Is.Null, result.ToString());
+            Assert.That((int)result["returnValue"], Is.EqualTo(expected));
         }
 
-        [TestCase("return {0}.PrivateValue;", "", 20)]
-        [TestCase("return {0}.PrivateMethod(7);", "", 7)]
-        [TestCase("var derived = new {0}Derived(); return derived.hidden;", "var derived = new {0}Derived(); ", 5)]
-        public void HintedReflectionCallRunsAsWritten(string broken, string setup, int expected)
+        [Test]
+        public void InternalsOfUnityAreCalledDirectly()
         {
-            var error = (string)Run(string.Format(broken, Probe))["error"];
-            var hint = error.Substring(error.IndexOf("Hint: ", StringComparison.Ordinal) + "Hint: ".Length).Trim();
-            if (hint.Contains("new object[]"))
-                hint = hint.Replace("new object[] { ... }", "new object[] { 7 }");
-            var result = Run(string.Format(setup, Probe) + "return " + hint + ";");
-            Assert.That(result["error"], Is.Null, hint + "\n" + result);
-            Assert.That((int)result["returnValue"], Is.EqualTo(expected));
+            var result = Run("var go = new GameObject(\"probe\"); var angles = go.transform.GetLocalEulerAngles(RotationOrder.OrderXYZ); Object.DestroyImmediate(go); return angles.x;");
+            Assert.That(result["error"], Is.Null, result.ToString());
+            Assert.That((float)result["returnValue"], Is.Zero);
+        }
+
+        [Test]
+        public void AMistakeBesideANonPublicMemberIsTheOnlyError()
+        {
+            var error = (string)Run($"var a = {Probe}.PrivateValue;\nreturn Mathf.UnrelatedUnknownMember;")["error"];
+            Assert.That(error, Does.Contain("line 2").And.Not.Contain("line 1,"));
         }
 
         [Test]

@@ -322,13 +322,24 @@ namespace McpCodeExecution
                 new CSharpParseOptions(LanguageVersion.Latest));
 
             var compilation = CreateCompilation(syntaxTree);
+            var image = Emit(compilation, out var diagnostics);
 
-            using var stream = new MemoryStream();
-            var emitResult = compilation.Emit(stream);
-
-            if (!emitResult.Success)
+            if (image == null)
             {
-                var diagnostics = emitResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+                // Only once the public surface has failed: with every member visible, a name that
+                // resolves against it can become ambiguous.
+                var open = CreateCompilation(syntaxTree, nonPublic: true);
+                image = Emit(open, out var remaining);
+
+                if (remaining.Length < diagnostics.Length)
+                {
+                    compilation = open;
+                    diagnostics = remaining;
+                }
+            }
+
+            if (image == null)
+            {
                 var shown = new List<string>();
                 var lines = new HashSet<int>();
                 foreach (var diagnostic in diagnostics)
@@ -352,8 +363,17 @@ namespace McpCodeExecution
 
             errors = Array.Empty<string>();
 
-            var assembly = Assembly.Load(stream.ToArray());
+            var assembly = Assembly.Load(image);
             return assembly.GetType("McpCodeExecution.Runner")?.GetMethod("Execute");
+        }
+
+        private static byte[] Emit(CSharpCompilation compilation, out Diagnostic[] errors)
+        {
+            using var stream = new MemoryStream();
+            var result = compilation.Emit(stream);
+            errors = result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+
+            return result.Success ? stream.ToArray() : null;
         }
 
         /// <summary>
@@ -420,10 +440,50 @@ namespace McpCodeExecution
             return null;
         }
 
-        private static CSharpCompilation CreateCompilation(SyntaxTree tree) =>
-            CSharpCompilation.Create("McpDynamic_" + Guid.NewGuid().ToString("N"), new[] { tree }, cachedReferences,
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
-                    optimizationLevel: OptimizationLevel.Release, allowUnsafe: true));
+        /// <param name="nonPublic">Lets the snippet name private and internal members of any assembly.</param>
+        /// <remarks>
+        /// The runtime checks access as well. Mono skips that for an assembly compiled with
+        /// <c>allowUnsafe</c>, and CoreCLR for the assemblies named by <c>IgnoresAccessChecksTo</c>.
+        /// </remarks>
+        private static CSharpCompilation CreateCompilation(SyntaxTree tree, bool nonPublic = false)
+        {
+            var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                optimizationLevel: OptimizationLevel.Release, allowUnsafe: true);
+            var trees = new List<SyntaxTree> { tree };
+
+            if (nonPublic && IgnoreAccessibility != null)
+            {
+                options = options.WithMetadataImportOptions(MetadataImportOptions.All);
+                IgnoreAccessibility.SetValue(options, Enum.ToObject(IgnoreAccessibility.PropertyType, IgnoreAccessibilityFlag));
+                trees.Add(CSharpSyntaxTree.ParseText(AccessChecksSource(), new CSharpParseOptions(LanguageVersion.Latest)));
+            }
+
+            return CSharpCompilation.Create("McpDynamic_" + Guid.NewGuid().ToString("N"), trees, cachedReferences, options);
+        }
+
+        /// <summary>Roslyn has the switch and does not publish it.</summary>
+        private static readonly PropertyInfo IgnoreAccessibility = typeof(CSharpCompilationOptions)
+            .GetProperty("TopLevelBinderFlags", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        /// <summary><c>BinderFlags.IgnoreAccessibility</c>.</summary>
+        private const uint IgnoreAccessibilityFlag = 1u << 22;
+
+        private static string AccessChecksSource()
+        {
+            var names = cachedReferences.Select(reference => Path.GetFileNameWithoutExtension(reference.Display))
+                .Distinct(StringComparer.Ordinal)
+                .Select(name => $"[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo(\"{name}\")]");
+
+            return string.Join("\n", names) + @"
+namespace System.Runtime.CompilerServices
+{
+    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+    internal sealed class IgnoresAccessChecksToAttribute : Attribute
+    {
+        public IgnoresAccessChecksToAttribute(string assemblyName) { }
+    }
+}";
+        }
 
         private static string Hint(CSharpCompilation compilation, SyntaxTree tree, Diagnostic diagnostic)
         {
@@ -448,7 +508,7 @@ namespace McpCodeExecution
                     .ThenBy(symbol => symbol.ToDisplayString(), StringComparer.Ordinal)
                     .Select(symbol => symbol.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat.WithMemberOptions(
                         SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeParameters))).Distinct().Take(3).ToArray();
-                return signatures.Length > 0 ? string.Join("; ", signatures) : NonPublic(type as INamedTypeSymbol, name, staticReceiver, member.Expression.ToString());
+                return signatures.Length > 0 ? string.Join("; ", signatures) : null;
             }
             if (diagnostic.Id == "CS0246" || diagnostic.Id == "CS0103")
             {
@@ -471,46 +531,6 @@ namespace McpCodeExecution
                 return attribute != null && attribute.ConstructorArguments.Length > 0 ? attribute.ConstructorArguments[0].Value as string : null;
             }
             return null;
-        }
-
-        /// <summary>
-        /// The reflection call that reaches a private or internal member of that name. Snippets are compiled
-        /// against public metadata only, so such a member reads as missing rather than inaccessible.
-        /// </summary>
-        private static string NonPublic(INamedTypeSymbol type, string name, bool isStatic, string receiver)
-        {
-            if (type == null) return null;
-            var nested = new List<string>();
-            for (var current = type; current != null; current = current.ContainingType) nested.Insert(0, current.MetadataName);
-            var ns = type.ContainingNamespace?.IsGlobalNamespace == false ? type.ContainingNamespace.ToDisplayString() + "." : "";
-            var metadataName = ns + string.Join("+", nested);
-            var runtime = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(assembly => assembly.GetName().Name == type.ContainingAssembly?.Name)
-                .Select(assembly => assembly.GetType(metadataName)).FirstOrDefault(found => found != null);
-            // Private members of a base class are found only on the class that declares them.
-            const BindingFlags declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
-            MemberInfo member = null;
-            for (var current = runtime; current != null && member == null; current = current.BaseType)
-                member = current.GetMember(name, declared).FirstOrDefault(candidate => candidate switch
-                {
-                    FieldInfo field => field.IsStatic == isStatic && !field.IsPublic,
-                    PropertyInfo property => property.GetMethod is MethodInfo getter && getter.IsStatic == isStatic && !getter.IsPublic,
-                    MethodInfo method => method.IsStatic == isStatic && !method.IsPublic,
-                    _ => false,
-                });
-            if (member == null) return null;
-            var owner = member.DeclaringType;
-            var typeExpression = owner.IsVisible
-                ? "typeof(" + owner.FullName.Replace('+', '.') + ")"
-                : $"Type.GetType(\"{owner.FullName}, {owner.Assembly.GetName().Name}\")";
-            var flags = "BindingFlags.NonPublic | BindingFlags." + (isStatic ? "Static" : "Instance");
-            var target = isStatic ? "null" : receiver;
-            return member switch
-            {
-                FieldInfo _ => $"{typeExpression}.GetField(\"{name}\", {flags}).GetValue({target})",
-                PropertyInfo _ => $"{typeExpression}.GetProperty(\"{name}\", {flags}).GetValue({target})",
-                _ => $"{typeExpression}.GetMethod(\"{name}\", {flags}).Invoke({target}, new object[] {{ ... }})",
-            };
         }
 
         private static IEnumerable<INamedTypeSymbol> FindTypes(INamespaceOrTypeSymbol scope, string name)

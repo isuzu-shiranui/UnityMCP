@@ -161,7 +161,8 @@ namespace UnityMCP.Editor.Tools
             "placed in a method body, so use `return <expr>;` to surface a result; a using directive " +
             "is a compile error there. System, System.Collections, System.Collections.Generic, " +
             "System.Linq, System.Reflection, System.Threading.Tasks, UnityEngine and UnityEditor are already " +
-            "imported, so write only other types in full. Full Editor API access, " +
+            "imported, so write only other types in full. Private and internal members can be called " +
+            "like public ones. Full Editor API access, " +
             "including destructive operations, so read before you write. " +
             "Identical snippets are compiled once and reused; pass changing values through args " +
             "(read as args[\"name\"]) so the snippet stays the same. Top-level await works: " +

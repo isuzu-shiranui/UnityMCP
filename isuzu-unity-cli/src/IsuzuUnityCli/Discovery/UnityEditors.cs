@@ -130,7 +130,7 @@ public static class UnityEditors
     /// The Editor must not inherit stdout. A caller that reads this command through a pipe waits
     /// until every holder of the pipe is gone, which would be when Unity closes.
     /// </remarks>
-    public static int Start(string executable, string projectRoot, bool headless)
+    public static int Start(string executable, string projectRoot, bool headless, IReadOnlyList<string> extra)
     {
         var arguments = new List<string> { "-projectPath", projectRoot };
 
@@ -140,6 +140,8 @@ public static class UnityEditors
             Directory.CreateDirectory(Path.GetDirectoryName(log)!);
             arguments.AddRange(["-batchmode", HeadlessArgument, "-logFile", log]);
         }
+
+        arguments.AddRange(extra);
 
         if (OperatingSystem.IsWindows())
         {

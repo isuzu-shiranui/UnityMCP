@@ -175,6 +175,14 @@ isuzu-unity-cli open "/work/UnityProjects/MyGame"
 
 `--timeout` の既定は 600 秒です。時間切れになっても Unity は開いたままです。終了コードは `wait` と同じです。ほかに、準備ができる前に Unity が終了したときは 1、必要なバージョンが入っていないときは 3 を返します。
 
+Unity 自身の起動引数は、`--` の後に書くとそのまま渡されます。
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" -- -desiredWorkerCount 2
+```
+
+`open` の動作と食い違う `-projectPath`、`-createProject`、`-batchmode`、`-quit` と、`--headless` のときの `-logFile` は受け付けません。すでに開いている Editor には効きません。
+
 ### ヘッドレスで開く
 
 `--headless` を付けると、ウィンドウを表示せずにプロジェクトを開きます。画面を使わない自動処理や、ほかの作業の裏での確認に向いています。

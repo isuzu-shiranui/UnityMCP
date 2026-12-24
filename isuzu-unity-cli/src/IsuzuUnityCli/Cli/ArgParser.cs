@@ -20,6 +20,9 @@ public sealed class ParsedArgs
     public OrderedDictionary<string, List<string>> Repeats { get; } = new(StringComparer.Ordinal);
     public List<string> Flags { get; } = new();
 
+    /// <summary>Everything after a lone <c>--</c>, as it was typed.</summary>
+    public List<string> Rest { get; } = new();
+
     public bool HasFlag(string name) => Flags.Contains(name, StringComparer.Ordinal);
 
     public string? Option(string name) => Options.TryGetValue(name, out var value) ? value : null;
@@ -94,8 +97,18 @@ public static class ArgParser
         var repeats = new OrderedDictionary<string, List<string>>(StringComparer.Ordinal);
         var flags = new List<string>();
         var command = "";
+        var end = argv.Count;
 
         for (var i = 0; i < argv.Count; i++)
+        {
+            if (argv[i] == "--")
+            {
+                end = i;
+                break;
+            }
+        }
+
+        for (var i = 0; i < end; i++)
         {
             var token = argv[i];
 
@@ -117,7 +130,7 @@ public static class ArgParser
             }
 
             var name = token.Substring(2);
-            var next = i + 1 < argv.Count ? argv[i + 1] : null;
+            var next = i + 1 < end ? argv[i + 1] : null;
 
             if (next is null || next.StartsWith("--", StringComparison.Ordinal)
                 || IsValueless(command, name))
@@ -153,6 +166,7 @@ public static class ArgParser
         }
 
         result.Flags.AddRange(flags);
+        result.Rest.AddRange(argv.Skip(end + 1));
         return result;
     }
 

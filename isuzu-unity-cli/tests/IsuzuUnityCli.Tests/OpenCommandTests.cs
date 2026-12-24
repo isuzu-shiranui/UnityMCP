@@ -18,6 +18,7 @@ public sealed class OpenCommandTests : IDisposable
     private bool _alive = true;
     private bool _held;
     private bool _headless;
+    private IReadOnlyList<string> _extra = [];
     private Action _onStart = () => { };
 
     public OpenCommandTests()
@@ -55,8 +56,9 @@ public sealed class OpenCommandTests : IDisposable
         var host = new OpenCommand.Host(
             () => new Dictionary<string, string> { [installed] = "unity-" + installed },
             _ => _held,
-            (executable, _, headless) =>
+            (executable, _, headless, extra) =>
             {
+                _extra = extra;
                 _headless = headless;
                 _started.Add(executable);
                 _onStart();
@@ -138,6 +140,31 @@ public sealed class OpenCommandTests : IDisposable
         _held = false;
         Write("Packages/manifest.json", "{\"dependencies\":{}}");
         Assert.Contains("does not have the package", (await Assert.ThrowsAsync<CliException>(() => Open())).Message);
+        Assert.Empty(_started);
+    }
+
+    [Fact]
+    public async Task WhatFollowsTheDashesGoesToUnity()
+    {
+        using var server = Editor();
+        _onStart = () => _running.Add(Published(server));
+
+        Assert.Equal(0, await Open("6000.0.35f1", _root, "--timeout", "30", "--", "-desiredWorkerCount", "2", "--raw"));
+        Assert.Equal(["-desiredWorkerCount", "2", "--raw"], _extra);
+
+        Assert.Equal(0, await Open("6000.0.35f1", _root, "--", "-desiredWorkerCount", "2"));
+        Assert.Contains("have no effect", _error.ToString());
+        Assert.Single(_started);
+    }
+
+    [Theory]
+    [InlineData("-projectPath")]
+    [InlineData("-BatchMode")]
+    [InlineData("-quit")]
+    public async Task UnityArgumentsThatWouldUndoTheCommandAreRefused(string argument)
+    {
+        var refusal = await Assert.ThrowsAsync<CliException>(() => Open("6000.0.35f1", "--", argument));
+        Assert.Contains(argument, refusal.Message);
         Assert.Empty(_started);
     }
 

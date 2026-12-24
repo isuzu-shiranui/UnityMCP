@@ -119,6 +119,7 @@ public static class Usage
         OPEN OPTIONS
           --headless                     Open without a window. There is no Scene view or panel to
                                          capture; the game view renders. Close it when done
+          -- <arguments>                 Pass everything after the dashes to Unity
           --timeout <seconds>            Give up waiting after this long; defaults to 600. Unity
                                          stays open
           --raw                          Print the Editor's health report instead of the summary
@@ -215,7 +216,7 @@ public static class Usage
           isuzu-unity-cli jobs execute_code-3f2a-1 --wait
           isuzu-unity-cli wait --timeout 600
           isuzu-unity-cli open /work/MyGame
-          isuzu-unity-cli open /work/MyGame --headless
+          isuzu-unity-cli open /work/MyGame --headless -- -desiredWorkerCount 2
           isuzu-unity-cli close /work/MyGame
           isuzu-unity-cli update --dry-run
           isuzu-unity-cli update

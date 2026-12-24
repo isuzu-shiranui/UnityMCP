@@ -175,6 +175,14 @@ An Editor that already has the project open is waited for, not started again. A 
 
 `--timeout` defaults to 600 seconds. Unity stays open when it runs out. The exit codes are those of `wait`, plus 1 when Unity closed before it was ready and 3 when the version is not installed.
 
+Unity's own arguments go after `--` and are passed on as they are.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" -- -desiredWorkerCount 2
+```
+
+`-projectPath`, `-createProject`, `-batchmode` and `-quit` are refused because they contradict what `open` does, and so is `-logFile` with `--headless`. An Editor that is already open is not affected.
+
 ### Headless
 
 `--headless` opens the project without a window, for automation that needs no screen and for checks behind other work.

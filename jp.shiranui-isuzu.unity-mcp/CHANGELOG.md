@@ -8,11 +8,13 @@
 - `capture_screenshot` takes `position`, `look_at`, `rotation` and `fov` to render the game or scene view from another viewpoint. The camera is restored after every render, including each of the `warmup_frames`, so a cancelled call or a domain reload cannot leave it moved.
 - `isuzu-unity-cli open [folder]` opens a project in the Unity version it was saved with and returns once the Editor is ready to accept calls. It never falls back to another version, waits for an Editor that already has the project open instead of starting a second one, and ends at once if Unity closes before it is ready.
 - `isuzu-unity-cli open --headless` opens a project without a window and supports every tool that does not need one: compilation, tests, Play mode, C#, and Game view captures. It uses almost no CPU while idle. If scripts fail to compile, Unity does not start headless and the command prints the errors.
+- `isuzu-unity-cli open <folder> -- <arguments>` passes Unity's own arguments, such as `-desiredWorkerCount 2`, to the Editor it starts.
 - `isuzu-unity-cli close [folder]` closes the Unity Editor that has a project open and returns once the process has exited. It refuses to close when there are unsaved changes unless `--discard` is passed, never force-kills the process, and never targets an Editor simply because it is the only one running. The tool behind it is `editor_quit`.
 - `execute_code` snippets have `System.IO` imported, so `File` and `Path` no longer need the full name.
 - `render_sheet` puts several images side by side on one sheet and can crop the same region from each, so captures can be compared by eye without Python or any other tool outside Unity.
 
 ### Changed
+- `execute_code` calls private and internal types and members directly, on Mono and on CoreCLR. A snippet that names one is compiled a second time with every member visible, so internal API such as `UnityEditor.VFX` needs neither reflection nor an assembly in the project. This replaces the hint that spelled out the reflection call.
 - The agent skill has a Bash template beside the PowerShell one. It stops at the first failed call, including one whose output goes through a pipe, which Bash otherwise reads as a success.
 - The agent skill checks a recorded movie with Unity's own `VideoPlayer` instead of ffmpeg, and tells the agent not to reach for Python or jq. Nothing outside the CLI and the package has to be installed.
 - `call` no longer reports a stalled main thread or a progress window while it waits for a job. If the wait runs out, it still says what held the Editor.

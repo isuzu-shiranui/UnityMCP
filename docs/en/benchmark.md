@@ -143,7 +143,7 @@ Response size (`o200k_base` tokens):
 | Accessing a private member | 63 (includes reflection hint) | 47 | 109 |
 
 - On a successful run, the official CLI has the most compact output—just the bare value—whereas UnityMCP returns JSON (`{"returnValue":42}`).
-- For a private member, the official CLI only reports that it does not exist. Separately, its `--internals` flag lets snippets call Unity's internal module APIs directly, whereas UnityMCP cannot call them directly and instead hints at using reflection.
+- For a private member, the official CLI only reports that it does not exist. Separately, its `--internals` flag lets snippets call Unity's internal module APIs directly, whereas UnityMCP 4.5.0, the version measured, cannot call them directly and instead hints at using reflection.
 - The official `--auto-import` flag automatically adds missing namespaces and recompiles. UnityMCP instead suggests the fully qualified type name when there is a single unambiguous match.
 
 ## Tool-definition overhead (if MCP is registered)
