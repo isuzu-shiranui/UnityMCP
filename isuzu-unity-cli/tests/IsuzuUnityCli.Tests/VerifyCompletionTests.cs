@@ -119,6 +119,6 @@ public sealed class VerifyCompletionTests
         var output = new StringWriter();
         var context = new CommandContext { Out = output, Err = new StringWriter(), ReadDescriptors = () => [server.Descriptor] };
         Assert.Equal(1, await Program.Run(["verify", "--no-compile", "--test", "--filter", "Nope"], context));
-        Assert.Contains("tests: none matched (edit)", output.ToString());
+        Assert.Contains("tests: none matched (edit, --filter Nope)", output.ToString());
     }
 }

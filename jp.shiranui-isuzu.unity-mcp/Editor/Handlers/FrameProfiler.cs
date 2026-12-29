@@ -5,6 +5,9 @@ using Newtonsoft.Json.Linq;
 using Unity.Profiling;
 
 using UnityEditor;
+using UnityEditor.Compilation;
+
+using UnityEngine.Rendering;
 
 namespace UnityMCP.Editor.Handlers
 {
@@ -56,6 +59,29 @@ namespace UnityMCP.Editor.Handlers
         public List<string> SilentGpu { get; } = new();
 
         public static bool FrameTimingSettingOn => PlayerSettings.enableFrameTimingStats;
+
+        /// <summary>
+        /// What to tell a caller whose C# ran in the given mode, or null when the times stand.
+        /// </summary>
+        public static string OptimizationNote(CodeOptimization mode) =>
+            mode == CodeOptimization.Debug
+                ? "Code Optimization is Debug, so the Editor runs C# unoptimized and script times read "
+                    + "higher than in Release. Set CompilationPipeline.codeOptimization to "
+                    + "CodeOptimization.Release, which recompiles the scripts, or start the Editor with "
+                    + "-releaseCodeOptimization, before comparing or optimizing."
+                : null;
+
+        /// <summary>
+        /// What to tell a caller whose rendering shared the main thread because there is no window,
+        /// or null when the split between threads is the one an open Editor has.
+        /// </summary>
+        /// <remarks>Batch mode defaults to it; an open Editor has a render thread.</remarks>
+        public static string RenderThreadNote(bool isBatchMode, RenderingThreadingMode mode) =>
+            isBatchMode && mode is (RenderingThreadingMode.Direct or RenderingThreadingMode.SingleThreaded)
+                ? "Without a window Unity renders on the main thread, so the main thread also carries what "
+                    + "the render thread does in an open Editor. Start the Editor with -force-gfx-mt, or with "
+                    + "-force-gfx-jobs split or native where the project uses graphics jobs, for times like those."
+                : null;
 
         private readonly List<(string Key, bool Nanoseconds, bool Accumulates, ProfilerRecorder Recorder)> recorders = new();
         private readonly HashSet<string> frameTimed = new();
@@ -132,24 +158,32 @@ namespace UnityMCP.Editor.Handlers
 
                 // A marker never sampled into a command buffer sends its GPU recorder nothing at
                 // all, rather than zeros, and would otherwise vanish from the reply unexplained.
-                if (recorder.Count == 0)
-                {
-                    if (this.gpuTimed.Contains(key))
-                    {
-                        this.SilentGpu.Add(key);
-                    }
-
-                    continue;
-                }
-
+                var onGpu = this.gpuTimed.Contains(key);
                 var samples = new List<long>(recorder.Count);
                 long sum = 0;
 
                 for (var i = 0; i < recorder.Count; i++)
                 {
                     var sample = recorder.GetSample(i).Value;
+
+                    // The Editor can close several GPU frames for a frame of the game, all but one empty.
+                    if (onGpu && (sample == 0 || !MarkerRanking.IsGpuTime(sample)))
+                    {
+                        continue;
+                    }
+
                     samples.Add(sample);
                     sum += sample;
+                }
+
+                if (samples.Count == 0)
+                {
+                    if (onGpu)
+                    {
+                        this.SilentGpu.Add(key);
+                    }
+
+                    continue;
                 }
 
                 samples.Sort();

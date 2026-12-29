@@ -138,7 +138,7 @@ namespace UnityMCP.Editor.Tests
         [Test]
         public void DialogNoticeNamesTitleMessageAndButtons()
         {
-            var notice = MainThreadWatch.RunningNotice(SaveDialog(), 0);
+            var notice = MainThreadWatch.RunningNotice(SaveDialog(), 0, false);
 
             Assert.That(notice, Is.EqualTo(
                 "The Editor is showing a dialog \"Scene(s) Have Been Modified\" " +
@@ -151,7 +151,7 @@ namespace UnityMCP.Editor.Tests
         {
             var message = new string('x', 150) + "\r\n" + new string('y', 150);
 
-            var notice = MainThreadWatch.RunningNotice(SaveDialog(message), 0);
+            var notice = MainThreadWatch.RunningNotice(SaveDialog(message), 0, false);
 
             Assert.That(notice, Does.Contain("(" + new string('x', 150) + " " + new string('y', 49) + "...)"));
             Assert.That(notice, Does.Not.Contain("\n"));
@@ -160,7 +160,7 @@ namespace UnityMCP.Editor.Tests
         [Test]
         public void DialogNoticeOmitsAnEmptyMessage()
         {
-            var notice = MainThreadWatch.RunningNotice(SaveDialog(string.Empty), 0);
+            var notice = MainThreadWatch.RunningNotice(SaveDialog(string.Empty), 0, false);
 
             Assert.That(notice, Does.StartWith("The Editor is showing a dialog \"Scene(s) Have Been Modified\" with buttons"));
         }
@@ -176,7 +176,7 @@ namespace UnityMCP.Editor.Tests
                 Buttons = new[] { "Cancel", "Skip Transcoding" },
             };
 
-            var notice = MainThreadWatch.RunningNotice(busy, 0);
+            var notice = MainThreadWatch.RunningNotice(busy, 0, false);
 
             Assert.That(notice, Does.Contain("not a question waiting for an answer"));
             Assert.That(notice, Does.Contain("has to be restarted"));
@@ -194,7 +194,7 @@ namespace UnityMCP.Editor.Tests
                 Buttons = new[] { "Cancel" },
             };
 
-            Assert.That(MainThreadWatch.RunningNotice(busy, 0), Does.Contain("not a question waiting for an answer"));
+            Assert.That(MainThreadWatch.RunningNotice(busy, 0, false), Does.Contain("not a question waiting for an answer"));
         }
 
         [Test]
@@ -208,7 +208,7 @@ namespace UnityMCP.Editor.Tests
                 Buttons = new[] { "Cancel", "Skip Transcoding" },
             };
 
-            var notice = MainThreadWatch.RunningNotice(progress, 0);
+            var notice = MainThreadWatch.RunningNotice(progress, 0, false);
 
             Assert.That(notice, Does.Contain("progress window rather than a question"));
             Assert.That(notice, Does.Not.Contain("editor_dialog_press"));
@@ -218,8 +218,27 @@ namespace UnityMCP.Editor.Tests
         public void ADialogThatIsAQuestionStillSaysToAnswerIt()
         {
             Assert.That(
-                MainThreadWatch.RunningNotice(SaveDialog(), 0),
+                MainThreadWatch.RunningNotice(SaveDialog(), 0, false),
                 Does.Contain("use editor_dialog_press or answer it in the Editor"));
+        }
+
+        [TestCase(false, null, "starting")]
+        [TestCase(false, "progress", "starting")]
+        [TestCase(true, "progress", "busy")]
+        [TestCase(true, null, "running")]
+        public void HealthSaysRunningOnlyWhenACallWouldBeServed(bool hasRun, string blockedBy, string state)
+        {
+            Assert.That(MainThreadWatch.State(hasRun, blockedBy), Is.EqualTo(state));
+        }
+
+        [Test]
+        public void OnlyALostConnectionCountsAsAClientDisconnect()
+        {
+            var socket = new System.Net.Sockets.SocketException(10054);
+
+            Assert.That(McpHttpServer.IsClientDisconnect(new System.IO.IOException("write", socket)), Is.True);
+            Assert.That(McpHttpServer.IsClientDisconnect(new System.IO.IOException("disk full")), Is.False);
+            Assert.That(McpHttpServer.IsClientDisconnect(new System.InvalidOperationException("bug")), Is.False);
         }
 
         [Test]
@@ -238,31 +257,61 @@ namespace UnityMCP.Editor.Tests
                 Buttons = new[] { "Cancel", "Skip Transcoding" },
             };
 
-            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 0), Is.EqualTo("dialog"));
-            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 30_000), Is.EqualTo("dialog"));
-            Assert.That(MainThreadWatch.BlockedBy(busy, 0), Is.EqualTo("call"));
-            Assert.That(MainThreadWatch.BlockedBy(progress, 0), Is.EqualTo("progress"));
-            Assert.That(MainThreadWatch.BlockedBy(null, 7400), Is.EqualTo("stalled"));
-            Assert.That(MainThreadWatch.BlockedBy(null, 5000), Is.Null);
-            Assert.That(MainThreadWatch.BlockedBy(null, 0), Is.Null);
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 0, false), Is.EqualTo("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 30_000, false), Is.EqualTo("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(busy, 0, false), Is.EqualTo("call"));
+            Assert.That(MainThreadWatch.BlockedBy(progress, 0, false), Is.EqualTo("progress"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 7400, false), Is.EqualTo("stalled"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 5000, false), Is.Null);
+            Assert.That(MainThreadWatch.BlockedBy(null, 0, false), Is.Null);
         }
 
         [Test]
         public void DialogWinsOverAStall()
         {
-            var notice = MainThreadWatch.RunningNotice(SaveDialog(), 30_000);
+            var notice = MainThreadWatch.RunningNotice(SaveDialog(), 30_000, false);
 
             Assert.That(notice, Does.StartWith("The Editor is showing a dialog"));
-            Assert.That(notice, Does.Not.Contain("has not run"));
+            Assert.That(notice, Does.Not.Contain("has been busy"));
         }
 
         [Test]
         public void StallNoticeAppearsOnlyAboveFiveSeconds()
         {
-            Assert.That(MainThreadWatch.RunningNotice(null, 0), Is.Null);
-            Assert.That(MainThreadWatch.RunningNotice(null, 5000), Is.Null);
-            Assert.That(MainThreadWatch.RunningNotice(null, 7400), Is.EqualTo(
-                "The Editor main thread has not run for 7 s; it may be showing a dialog this tool cannot see, importing, or compiling."));
+            Assert.That(MainThreadWatch.RunningNotice(null, 0, false), Is.Null);
+            Assert.That(MainThreadWatch.RunningNotice(null, 5000, false), Is.Null);
+            Assert.That(MainThreadWatch.RunningNotice(null, 7400, false), Does.StartWith("The Editor main thread has been busy for 7 s."));
+        }
+
+        [Test]
+        public void AStallInsideACallIsNamedAsThatCall()
+        {
+            var notice = MainThreadWatch.RunningNotice(null, 7400, true);
+
+            Assert.That(notice, Does.Contain("inside a tool call for 7 s"));
+            Assert.That(notice, Does.Not.Contain("dialog"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 7400, true), Is.EqualTo("call"));
+            Assert.That(MainThreadWatch.BlockedBy(null, 5000, true), Is.Null);
+            Assert.That(MainThreadWatch.BlockedBy(SaveDialog(), 7400, true), Is.EqualTo("dialog"));
+        }
+
+        [Test]
+        public void TheDispatcherSaysWhetherItIsInsideAnItem()
+        {
+            var dispatcher = new McpMainThreadDispatcher();
+            var inside = false;
+            dispatcher.Submit(() =>
+            {
+                inside = dispatcher.IsRunningWork;
+                throw new System.InvalidOperationException("boom");
+            });
+
+            Assert.That(dispatcher.IsRunningWork, Is.False);
+
+            dispatcher.Pump();
+
+            Assert.That(inside, Is.True);
+            Assert.That(dispatcher.IsRunningWork, Is.False, "A failing item ends too.");
         }
 
         [Test]

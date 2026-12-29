@@ -38,6 +38,9 @@ public static class PackageInstall
 {
     public const string PackageId = "jp.shiranui-isuzu.unity-mcp";
 
+    /// <summary>What a manifest names to get the latest release.</summary>
+    public const string GitUrl = "https://github.com/isuzu-shiranui/UnityMCP.git?path=" + PackageId;
+
     /// <summary>What the project says, and the one sentence that follows from it.</summary>
     public sealed record Install(PackageChannel Channel, string? Reference, string? Version)
     {

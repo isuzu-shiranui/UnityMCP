@@ -123,6 +123,44 @@ public sealed class VerifyCommandTests
     }
 
     [Fact]
+    public async Task AProgressWindowThatCountsUpIsPrintedOnceAndAQuestionAfterItStillIs()
+    {
+        static string Importing(int seconds) =>
+            $"The Editor is showing a dialog \"Importing (busy for {seconds}s)...\" with buttons Cancel / Skip Transcoding. "
+            + "This is Unity's progress window rather than a question: it clears on its own when the work behind it finishes.";
+        const string question = "The Editor is showing a dialog \"Save?\" with buttons Save / Cancel. Nothing proceeds until it is answered; use editor_dialog_press or answer it in the Editor.";
+        static string Job(string notice) => new System.Text.Json.Nodes.JsonObject
+        {
+            ["status"] = "success",
+            ["result"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = "compile_status-1",
+                ["status"] = "running",
+                ["notice"] = notice,
+            },
+        }.ToJsonString();
+
+        using var server = new FakeUnityServer()
+            .Enqueue(202, """{"status":"success","result":{"state":"running","jobId":"compile_status-1"}}""")
+            .Enqueue(200, Job(Importing(10)))
+            .Enqueue(200, Job(Importing(11)))
+            .Enqueue(200, Job(Importing(12)))
+            .Enqueue(200, Job(question))
+            .Enqueue(200, """
+                {"status":"success","result":{"id":"compile_status-1","status":"completed",
+                 "result":{"isCompiling":false,"isUpdating":false,"succeeded":true,"errorCount":0,"completedAt":"T0","truncated":false,"messages":[]}}}
+                """)
+            .Enqueue(200, Requested)
+            .Enqueue(200, Idle("T1"))
+            .Enqueue(200, NoErrors);
+
+        var (context, _, error) = Context(server);
+
+        Assert.Equal(0, await Verify(context));
+        Assert.Equal(Importing(10) + Environment.NewLine + question + Environment.NewLine, error.ToString());
+    }
+
+    [Fact]
     public async Task AJobLostToADomainReloadRepeatsTheCall()
     {
         const string running = """

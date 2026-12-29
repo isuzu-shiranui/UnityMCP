@@ -18,6 +18,14 @@ If the CLI was installed with winget or as a dotnet tool, `update` does not repl
 
 The Claude Desktop extension (`isuzu-unity-cli.mcpb`) carries a CLI of its own, and nothing updates it. When an older one is installed, `update` and `doctor` say so and name the new bundle to download; open it to replace the old one. The project name you entered is kept.
 
+Going from 4.5.0 to 4.6.0, these changes are visible to scripts and clients:
+
+- `open --headless` and `close` need version 4.6.0 of both the CLI and the package.
+- The x64 CLI needs a processor with SSE4.2: Intel from about 2009, AMD from about 2011 to 2013 depending on the line.
+- `state` in `health` is `starting` until the project has finished opening, `busy` while a dialog, a progress window or another call holds the Editor, and `running` otherwise. It used to be `running` at all times.
+- `output` in `execute_code` shows a log line that repeats in a row once, followed by its count, such as `(x11)`.
+- `call <tool> -- <arguments>` is refused instead of ignoring what follows `--`.
+
 Going from 4.4.x to 4.5.0, these changes are visible to scripts and clients:
 
 - A wait in `call`, `jobs --wait`, `verify` or `wait` that runs out exits 5 when a dialog is waiting for an answer, 6 when the Editor is compiling, importing or inside another call, and 4 otherwise. A script that checks for 4 alone should take 5 and 6 as a timeout too.

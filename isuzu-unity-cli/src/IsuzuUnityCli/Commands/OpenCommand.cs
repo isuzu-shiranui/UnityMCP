@@ -1,3 +1,4 @@
+using System.Globalization;
 using IsuzuUnityCli.Cli;
 using IsuzuUnityCli.Discovery;
 
@@ -54,20 +55,22 @@ public static class OpenCommand
             return await WaitCommand.Run(wait, context, pollIntervalMs);
         }
 
-        if (host.HoldsOpen(root))
-        {
-            throw new CliException(
-                $"{root} is already open in an Editor that has not started the Unity MCP server. It may still be "
-                + "starting ('isuzu-unity-cli wait' waits for it), or the server is off in Preferences.", 3);
-        }
-
         var package = PackageInstall.Read(root);
 
         if (package.Channel == PackageChannel.Absent)
         {
             throw new CliException(
                 $"{root} does not have the package {PackageInstall.PackageId}, so its Editor would never answer. "
-                + "Add the package first.", 2);
+                + "Add this line to \"dependencies\" in its Packages/manifest.json, then open it again:\n"
+                + $"  \"{PackageInstall.PackageId}\": \"{PackageInstall.GitUrl}\",", 2);
+        }
+
+        if (host.HoldsOpen(root))
+        {
+            throw new CliException(
+                $"{root} is already open in an Editor that has not started the Unity MCP server. It may still be "
+                + "starting ('isuzu-unity-cli wait' waits for it), it may be a -batchmode run, which serves nothing until "
+                + "it ends, or the server is off in Preferences.", 3);
         }
 
         if (headless && !UnityEditors.AnswersHeadless(root, package))
@@ -91,6 +94,7 @@ public static class OpenCommand
                 $"{root} needs Unity {version}, which is not installed. Installed: {others}.", 3);
         }
 
+        KeepSceneBackups(root, context.Err);
         var pid = host.Start(executable, root, headless, parsed.Rest);
         var log = headless ? UnityEditors.HeadlessLog(root) : "its Editor.log";
         context.Err.WriteLine(headless
@@ -103,8 +107,45 @@ public static class OpenCommand
             pollIntervalMs,
             gaveUp: () => pid > 0 && !host.IsAlive(pid)
                 ? $"Unity closed before it was ready. The end of {log} says why."
-                  + (headless ? CompileErrors(log) : "")
+                  + (headless ? WhyItClosed(log) : "")
                 : null);
+    }
+
+    /// <summary>
+    /// Moves away the scenes Unity saved before it closed unexpectedly. Unity asks about them before its scripts
+    /// load, so the server never starts and nothing can answer. In batchmode it deletes them without asking.
+    /// </summary>
+    private static void KeepSceneBackups(string root, TextWriter error)
+    {
+        var backups = Path.Combine(root, "Temp", "__Backupscenes");
+
+        try
+        {
+            if (!Directory.Exists(backups) || !Directory.EnumerateFileSystemEntries(backups).Any())
+            {
+                return;
+            }
+
+            var parent = Path.Combine(root, "Logs", "SceneBackups");
+            var name = Directory.GetLastWriteTime(backups).ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            var kept = Path.Combine(parent, name);
+
+            for (var i = 2; Directory.Exists(kept); i++)
+            {
+                kept = Path.Combine(parent, $"{name}-{i}");
+            }
+
+            Directory.CreateDirectory(parent);
+            Directory.Move(backups, kept);
+            error.WriteLine(
+                $"Unity did not close properly last time and left unsaved scenes behind. They are now in {kept}. "
+                + "To open one, copy it into Assets with the extension .unity.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine(
+                $"The scenes Unity left in {backups} could not be moved, so it may ask about them and wait for an answer.");
+        }
     }
 
     /// <summary>Refuses the Unity arguments that would undo what this command does.</summary>
@@ -128,14 +169,16 @@ public static class OpenCommand
         }
     }
 
-    /// <summary>The compile errors in the log, since Unity does not start in batchmode while there are any.</summary>
-    private static string CompileErrors(string log)
+    /// <summary>The package or compile errors in the log. Unity does not start in batchmode while there are any.</summary>
+    private static string WhyItClosed(string log)
     {
         try
         {
             using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
             var errors = new List<string>();
+            var packages = new List<string>();
+            var resolving = false;
 
             while (reader.ReadLine() is { } line)
             {
@@ -143,6 +186,20 @@ public static class OpenCommand
                 {
                     errors.Add(line);
                 }
+
+                // The reasons follow this line, indented.
+                resolving = line.StartsWith("An error occurred while resolving packages", StringComparison.Ordinal)
+                    || (resolving && line.StartsWith(' '));
+
+                if (resolving && !packages.Contains(line))
+                {
+                    packages.Add(line);
+                }
+            }
+
+            if (packages.Count > 0)
+            {
+                return "\n" + string.Join('\n', packages.Take(10));
             }
 
             return errors.Count == 0

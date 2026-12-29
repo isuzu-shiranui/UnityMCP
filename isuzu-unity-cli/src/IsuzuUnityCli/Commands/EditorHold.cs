@@ -80,8 +80,8 @@ public static class EditorHold
                     Busy,
                     "editor_busy",
                     kind,
-                    "The Editor's main thread is inside a call that has not returned, and Unity is showing its "
-                    + "busy window. It clears when that call ends; the buttons on the window do not end it.");
+                    "The Editor's main thread is inside a call that has not returned. It clears when that call "
+                    + "ends; the buttons on the busy window Unity may show do not end it.");
 
             case "progress":
                 return new Finding(
@@ -95,8 +95,8 @@ public static class EditorHold
                     Busy,
                     "editor_busy",
                     kind,
-                    $"The Editor's main thread has not run for {stalledMs / 1000} s: it is importing, compiling, "
-                    + "or showing a dialog this tool cannot see.");
+                    $"The Editor's main thread has been busy for {stalledMs / 1000} s: it is running a script, "
+                    + "importing, compiling scripts or shaders, or showing a dialog this tool cannot see.");
 
             default:
                 return null;

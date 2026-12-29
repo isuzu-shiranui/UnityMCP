@@ -40,6 +40,30 @@ public sealed class ToolsCommandTests
     }
 
     [Fact]
+    public async Task HelpAfterCallAndAToolShowsTheArgumentsOfTheTool()
+    {
+        using var server = new FakeUnityServer().Enqueue(200, Catalog);
+        var output = new StringWriter();
+        var context = new CommandContext { Out = output, Err = new StringWriter(), ReadDescriptors = () => [server.Descriptor()] };
+        Assert.Equal(0, await Program.Run(["call", "chosen", "--help"], context));
+        Assert.StartsWith("chosen  read-only\n", output.ToString());
+        Assert.Contains("--mode one|two, required", output.ToString());
+        Assert.Contains("--wait-timeout", output.ToString());
+        Assert.StartsWith("/tools", Assert.Single(server.Requests).Path);
+    }
+
+    [Fact]
+    public async Task ARefusedTimeoutNamesTheOptionThatWaits()
+    {
+        using var server = new FakeUnityServer().Enqueue(400,
+            """{"status":"error","error":{"code":"invalid_params","message":"'other' does not take timeout. It takes no arguments."}}""");
+        var error = new StringWriter();
+        var context = new CommandContext { Out = new StringWriter(), Err = error, ReadDescriptors = () => [server.Descriptor()] };
+        Assert.Equal(1, await Program.Run(["call", "other", "--timeout", "570"], context));
+        Assert.Contains("--wait-timeout <seconds>", error.ToString());
+    }
+
+    [Fact]
     public void BareListingIsNamesByGroupWithoutDescriptions()
     {
         var tools = JsonNode.Parse("""

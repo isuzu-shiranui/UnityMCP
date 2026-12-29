@@ -136,8 +136,9 @@ public sealed class FakeUnityServer : IDisposable
             {
                 return;
             }
-            catch (ObjectDisposedException)
+            catch (InvalidOperationException) when (_stop.IsCancellationRequested)
             {
+                // Dispose stopped the listener between the check above and the accept.
                 return;
             }
 

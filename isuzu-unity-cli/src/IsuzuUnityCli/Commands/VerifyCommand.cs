@@ -37,7 +37,9 @@ public static class VerifyCommand
         var logLimit = Count(parsed.Option("logs"), 20);
         var startedAt = DateTimeOffset.UtcNow;
         var elapsed = Stopwatch.StartNew();
-        var run = new Verifier(context, parsed, context.ResolveInstance(parsed), intervals.JobIntervalMs, intervals.UnauthorizedGraceMs);
+        var baseline = Baseline(parsed, context);
+        var run = new Verifier(
+            context, parsed, context.ResolveInstance(parsed), intervals.JobIntervalMs, intervals.UnauthorizedGraceMs, baseline);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.Cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(timeout));
@@ -118,6 +120,22 @@ public static class VerifyCommand
         return run.Ok ? 0 : 1;
     }
 
+    /// <summary>Read before anything runs, so a wrong file does not cost a compile and a test run first.</summary>
+    private static TestBaseline? Baseline(ParsedArgs parsed, CommandContext context)
+    {
+        if (parsed.Option("baseline") is not { } path)
+        {
+            return null;
+        }
+
+        if (!parsed.HasFlag("test"))
+        {
+            throw new CliException("--baseline compares test results, so it needs --test.", 2);
+        }
+
+        return TestBaseline.Read(Path.Combine(context.WorkingDirectory, path));
+    }
+
     private static double Seconds(string? value, double fallback)
     {
         if (value is null)
@@ -175,7 +193,7 @@ public static class VerifyCommand
 
     private sealed record CompileError(string File, int Line, int Column, string Message);
 
-    private sealed record TestFailure(string Name, string Message, string? Status);
+    private sealed record TestFailure(string Name, string FullName, string Message, string? Status);
 
     private sealed record ConsoleEntry(string Message, string File, int Line);
 
@@ -191,6 +209,7 @@ public static class VerifyCommand
         private readonly ParsedArgs _parsed;
         private readonly int _jobIntervalMs;
         private readonly int _unauthorizedGraceMs;
+        private readonly TestBaseline? _baseline;
         private InstanceDescriptor _instance;
         private string? _lastNotice;
         private CliException? _refusal;
@@ -200,13 +219,15 @@ public static class VerifyCommand
             ParsedArgs parsed,
             InstanceDescriptor instance,
             int jobIntervalMs = 500,
-            int unauthorizedGraceMs = 15000)
+            int unauthorizedGraceMs = 15000,
+            TestBaseline? baseline = null)
         {
             _context = context;
             _parsed = parsed;
             _instance = instance;
             _jobIntervalMs = jobIntervalMs;
             _unauthorizedGraceMs = unauthorizedGraceMs;
+            _baseline = baseline;
         }
 
         public bool TimedOut { get; set; }
@@ -251,6 +272,22 @@ public static class VerifyCommand
 
         private List<TestFailure> Failures { get; } = new();
 
+        /// <summary>This run against the baseline, once the tests completed and only when one was given.</summary>
+        private TestBaseline.Comparison? Compared { get; set; }
+
+        /// <summary>Baseline failures that passed this time.</summary>
+        private IReadOnlyList<string> Fixed { get; set; } = [];
+
+        /// <summary>Baseline failures that did not run this time, or were skipped, so nothing is known about them.</summary>
+        private IReadOnlyList<string> NotRun { get; set; } = [];
+
+        /// <summary>Failures the Editor counted without naming, any of which could be new.</summary>
+        private int Unnamed => Math.Max(0, Failed + Inconclusive - Failures.Count);
+
+        private bool NoFailureCounts => Compared is { } compared
+            ? compared.New.Count == 0 && Unnamed == 0
+            : Failed == 0 && Inconclusive == 0 && Failures.Count == 0;
+
         private bool ConsoleRead { get; set; }
 
         private List<ConsoleEntry> ConsoleErrors { get; } = new();
@@ -264,7 +301,7 @@ public static class VerifyCommand
             && StoppedBy is null
             && RefusedBy is null
             && (!CompileRan || CompileSucceeded == true)
-            && (!TestsRan || (Failed == 0 && Inconclusive == 0 && Failures.Count == 0 && TestStatus == "completed" && RanAny));
+            && (!TestsRan || (NoFailureCounts && TestStatus == "completed" && RanAny));
 
         public async Task Compile(int intervalMs, int startGraceMs, CancellationToken cancellation)
         {
@@ -350,11 +387,39 @@ public static class VerifyCommand
                     Skipped = Number(results["skipped"]);
                     Inconclusive = Number(results["inconclusive"]);
                     CollectFailures(results["results"] as JsonArray);
+
+                    if (status == "completed")
+                    {
+                        Compared = _baseline?.Compare(Failures.Select(f => f.FullName).ToArray());
+
+                        if (Compared is { Gone.Count: > 0 } compared)
+                        {
+                            await SortGone(compared.Gone, cancellation);
+                        }
+                    }
+
                     return;
                 }
 
                 await Task.Delay(intervalMs, cancellation);
             }
+        }
+
+        /// <summary>Tells the baseline failures that passed from those a filter or a new name left out.</summary>
+        private async Task SortGone(IReadOnlyList<string> gone, CancellationToken cancellation)
+        {
+            var results = await Call(
+                "test_results",
+                new JsonObject { ["include_passed"] = true, ["limit"] = int.MaxValue },
+                cancellation);
+            var passed = (results["results"] as JsonArray ?? [])
+                .OfType<JsonObject>()
+                .Where(result => Text(result["status"]) == "passed")
+                .Select(result => Text(result["fullName"]))
+                .ToHashSet(StringComparer.Ordinal);
+
+            Fixed = gone.Where(passed.Contains).ToArray();
+            NotRun = gone.Where(name => !passed.Contains(name)).ToArray();
         }
 
         public async Task ReadConsole(int limit, CancellationToken cancellation)
@@ -374,7 +439,7 @@ public static class VerifyCommand
 
         public JsonObject Summary(DateTimeOffset startedAt, TimeSpan duration)
         {
-            return new JsonObject
+            var summary = new JsonObject
             {
                 ["project"] = _instance.ProjectName,
                 ["startedAt"] = startedAt.ToString("o", CultureInfo.InvariantCulture),
@@ -408,7 +473,7 @@ public static class VerifyCommand
                         ["ranAny"] = RanAny,
                         ["truncated"] = TestDetailsTruncated,
                         ["failures"] = new JsonArray(Failures
-                            .Select(f => (JsonNode)new JsonObject { ["name"] = f.Name, ["message"] = f.Message })
+                            .Select(f => (JsonNode)new JsonObject { ["name"] = f.Name, ["fullName"] = f.FullName, ["message"] = f.Message })
                             .ToArray()),
                     }
                     : null,
@@ -422,7 +487,24 @@ public static class VerifyCommand
                     .ToArray()),
                 ["ok"] = Ok,
             };
+
+            if (Compared is { } compared)
+            {
+                summary["tests"]!["baseline"] = new JsonObject
+                {
+                    ["new"] = Names(compared.New.Select(i => Failures[i].FullName)),
+                    ["known"] = Failures.Count - compared.New.Count,
+                    ["fixed"] = Names(Fixed),
+                    ["notRun"] = Names(NotRun),
+                    ["unnamed"] = Unnamed,
+                };
+            }
+
+            return summary;
         }
+
+        private static JsonArray Names(IEnumerable<string> names) =>
+            new(names.Select(name => (JsonNode)JsonValue.Create(name)).ToArray());
 
         public string Render()
         {
@@ -457,7 +539,10 @@ public static class VerifyCommand
 
             if (TestsRan && TestStatus == "completed" && !RanAny)
             {
-                text.Append($"tests: none matched ({TestMode})\n");
+                var asked = string.Concat(new[] { "assembly", "filter", "category" }
+                    .Where(name => !string.IsNullOrEmpty(_parsed.Option(name)))
+                    .Select(name => $", --{name} {_parsed.Option(name)}"));
+                text.Append($"tests: none matched ({TestMode}{asked})\n");
             }
             else if (TestsRan)
             {
@@ -474,9 +559,29 @@ public static class VerifyCommand
                 text.Append($" ({TestMode})");
                 text.Append(TestStatus == "completed" ? "\n" : $", status {TestStatus}\n");
 
-                foreach (var failure in Failures)
+                foreach (var failure in Compared is { } split ? split.New.Select(i => Failures[i]) : Failures)
                 {
                     text.Append("  ").Append(failure.Name).Append(": ").Append(OneLine(failure.Message)).Append('\n');
+                }
+
+                if (Compared is { } compared)
+                {
+                    text.Append($"  against the baseline: {compared.New.Count} new, {Failures.Count - compared.New.Count} known\n");
+
+                    foreach (var name in Fixed)
+                    {
+                        text.Append("  fixed: ").Append(name).Append('\n');
+                    }
+
+                    foreach (var name in NotRun)
+                    {
+                        text.Append("  failed before and did NOT run now: ").Append(name).Append('\n');
+                    }
+
+                    if (Unnamed > 0)
+                    {
+                        text.Append($"  {Unnamed} more failed without being named, so new failures cannot be ruled out\n");
+                    }
                 }
 
                 if (TestDetailsTruncated)
@@ -705,8 +810,9 @@ public static class VerifyCommand
 
         /// <summary>
         /// Prints what holds the main thread the first time a running answer says, and again only
-        /// when a dialog appears after a plainer notice. A stall notice counts up every poll, so
-        /// printing every change would fill the terminal with the same sentence.
+        /// when a question appears after it. A stall notice and the title of a progress window
+        /// ("busy for 10s") both count up, so printing every change would repeat the sentence on
+        /// every poll.
         /// </summary>
         private void Notice(JsonObject running)
         {
@@ -717,7 +823,7 @@ public static class VerifyCommand
                 return;
             }
 
-            if (_lastNotice is not null && !notice.Contains("showing a dialog", StringComparison.Ordinal))
+            if (_lastNotice is not null && !IsQuestion(notice))
             {
                 return;
             }
@@ -725,6 +831,13 @@ public static class VerifyCommand
             _lastNotice = notice;
             _context.Err.WriteLine(notice);
         }
+
+        /// <summary>Whether the notice names a dialog that waits for an answer, not one Unity closes itself.</summary>
+        private static bool IsQuestion(string notice) =>
+            notice.Contains("showing a dialog", StringComparison.Ordinal)
+            && !notice.Contains("(busy for ", StringComparison.Ordinal)
+            && !notice.Contains("progress window", StringComparison.Ordinal)
+            && !notice.Contains("not a question", StringComparison.Ordinal);
 
         /// <summary>
         /// True while the Editor is unreachable or reports a compilation in progress; false once
@@ -822,7 +935,8 @@ public static class VerifyCommand
 
                 if (status != "passed" && status != "skipped")
                 {
-                    Failures.Add(new TestFailure(Text(test["name"]) ?? "", Text(test["message"]) ?? "", status));
+                    var name = Text(test["name"]) ?? "";
+                    Failures.Add(new TestFailure(name, Text(test["fullName"]) ?? name, Text(test["message"]) ?? "", status));
                 }
             }
         }

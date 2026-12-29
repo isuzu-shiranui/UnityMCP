@@ -7,6 +7,7 @@ using System.Reflection;
 using Newtonsoft.Json.Linq;
 
 using UnityEditor;
+using UnityEditor.Compilation;
 
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -51,6 +52,12 @@ namespace UnityMCP.Editor.Tools
         /// <summary>Frames one call may sample. Beyond this the caller is waiting, not measuring.</summary>
         private const int MaxProfiledFrames = 300;
 
+        /// <summary>Markers one ranking may list; past this it is a dump, not an answer.</summary>
+        private const int MaxTop = 50;
+
+        /// <summary>How long a ranking waits for the Profiler to take in frames that already ran.</summary>
+        private const double MaxRankingLagSeconds = 5;
+
         /// <summary>Markers one call may name, each of which costs a recorder for the window.</summary>
         private const int MaxMarkers = 20;
 
@@ -59,8 +66,8 @@ namespace UnityMCP.Editor.Tools
             "Where a frame's time and its garbage go, sampled over a window of frames. This is the " +
             "answer to 'why is it slow': CPU total, main thread, render thread and GPU, each as a " +
             "median and a worst frame, plus the bytes allocated per frame. Counts of draw calls " +
-            "and triangles are not here - render_stats reports the last frame's. Name markers to " +
-            "sample your own ProfilerMarkers alongside. The numbers are worth reading in play " +
+            "and triangles are not here - render_stats reports the last frame's. 'top' ranks the " +
+            "costliest markers when you do not know their names; 'markers' samples ones you do. The numbers are worth reading in play " +
             "mode; in edit mode they describe the Editor drawing its own windows, and the reply " +
             "says which it measured so one is not read as the other.",
             Idempotency = McpIdempotency.Safe,
@@ -73,8 +80,18 @@ namespace UnityMCP.Editor.Tools
                                + "is reported twice: its CPU time under its name, and its GPU time "
                                + "under '<name> (gpu)', which is what a render pass named by its "
                                + "ProfilingSampler costs.")]
-            string[] markers = null)
+            string[] markers = null,
+            [McpArg("top", "Also rank this many markers, 1 to 50: the main thread by self and by total "
+                           + "time, the other threads by self time, and the GPU. It records a second "
+                           + "window of as many frames with the Profiler on, so its cost stays out of "
+                           + "'counters', and adds those frames to the Profiler window's history.")]
+            int? top = null)
         {
+            if (top < 1 || top > MaxTop)
+            {
+                throw new McpToolException("invalid_params", $"'top' takes 1 to {MaxTop}; {top} is outside that.");
+            }
+
             if (frames < 1 || frames > MaxProfiledFrames)
             {
                 throw new McpToolException(
@@ -91,12 +108,14 @@ namespace UnityMCP.Editor.Tools
             }
 
             return new DeferredToolResult(
-                FrameSequencer.Run(ProfileSequence(frames, markers), "render_profile_frame"));
+                FrameSequencer.Run(ProfileSequence(frames, markers, top), "render_profile_frame"));
         }
 
-        private static IEnumerator<FrameStep> ProfileSequence(int frames, string[] markers)
+        private static IEnumerator<FrameStep> ProfileSequence(int frames, string[] markers, int? top)
         {
             var profiler = new FrameProfiler(frames, markers);
+            MarkerRanking ranking = null;
+            using var pace = new GpuPace();
 
             try
             {
@@ -106,6 +125,7 @@ namespace UnityMCP.Editor.Tools
                 // anything is read; reading now returns a window of nothing.
                 for (var i = 0; i < frames; i++)
                 {
+                    pace.Next();
                     yield return FrameStep.Wait();
                 }
 
@@ -115,6 +135,8 @@ namespace UnityMCP.Editor.Tools
                 {
                     ["requestedFrames"] = frames,
                     ["playing"] = EditorApplication.isPlaying,
+                    ["codeOptimization"] = CompilationPipeline.codeOptimization.ToString().ToLowerInvariant(),
+                    ["renderingThreading"] = SystemInfo.renderingThreadingMode.ToString(),
                     ["counters"] = counters,
                 };
 
@@ -124,6 +146,20 @@ namespace UnityMCP.Editor.Tools
                 {
                     notes.Add("Edit mode: these are the Editor's own frames, not the game's. "
                         + "play_mode_play first for figures that describe the game.");
+                }
+
+                var optimizationNote = FrameProfiler.OptimizationNote(CompilationPipeline.codeOptimization);
+
+                if (optimizationNote != null)
+                {
+                    notes.Add(optimizationNote);
+                }
+
+                var renderThreadNote = FrameProfiler.RenderThreadNote(Application.isBatchMode, SystemInfo.renderingThreadingMode);
+
+                if (renderThreadNote != null)
+                {
+                    notes.Add(renderThreadNote);
                 }
 
                 if (profiler.Silent.Count > 0)
@@ -153,6 +189,38 @@ namespace UnityMCP.Editor.Tools
                     result["unavailable"] = new JArray(missing);
                 }
 
+                if (top.HasValue)
+                {
+                    profiler.Dispose();
+                    ranking = new MarkerRanking(frames);
+
+                    var givesUpAt = EditorApplication.timeSinceStartup + MaxRankingLagSeconds;
+
+                    for (var i = 0; i < frames || (ranking.Recorded < frames && EditorApplication.timeSinceStartup < givesUpAt); i++)
+                    {
+                        pace.Next();
+                        yield return FrameStep.Wait();
+                    }
+
+                    var ranked = ranking.Read(top.Value);
+                    result["top"] = ranked;
+
+                    if ((int)ranked["frames"] < frames)
+                    {
+                        notes.Add($"The Profiler recorded {(int)ranked["frames"]} of {frames} frames for 'top'.");
+                    }
+
+                    if (!ranked["gpu"].HasValues)
+                    {
+                        notes.Add("No marker reported GPU time. "
+                            + (!SystemInfo.supportsGpuRecorder
+                                ? "This graphics device does not report GPU timings."
+                                : Application.isBatchMode
+                                    ? "Without a window Unity draws no camera by itself; call Camera.Render each frame."
+                                    : "Only markers sampled into a command buffer do, on frames a camera renders."));
+                    }
+                }
+
                 if (notes.Count > 0)
                 {
                     result["notes"] = notes;
@@ -162,6 +230,7 @@ namespace UnityMCP.Editor.Tools
             }
             finally
             {
+                ranking?.Dispose();
                 profiler.Dispose();
             }
         }

@@ -12,7 +12,7 @@ Unity Editor 自身が MCP サーバーです。別プロセスは起動しま�
 - **追加のランタイム不要**: サーバー用のプロセスがないので、Node や Python や .NET ランタイムを別に用意する必要はありません。CLI の `isuzu-unity-cli` もネイティブバイナリです（`dotnet tool` で入れる場合だけ .NET 10 SDK が要ります）。
 - **ローカルで完結**: Editor 側はテレメトリを送らず、クラウドを経由しません。CLI が外部に問い合わせるのは、`doctor` / `update` で新バージョンを確認するときだけです。
 - **全リクエストに認証**: `127.0.0.1` にだけバインドし、`OPTIONS` を除く全リクエストに bearer token が必要です。プレイヤービルドには、Development Build を含めて一切含まれません。
-- **MCP と CLI は同じコードパス**: CLI からも MCP クライアントと同じツールを、同じコードパスで呼べます。人が手で実行しても、スクリプトから呼んでも同じです。
+- **MCP と CLI は同じコードパス**: CLI からも MCP クライアントと同じツールを、同じコードパスで呼べます。人が手で実行しても、スクリプトから呼んでも同じです。画像ファイルだけを扱う `render_compare` と `save_path` 付きの `render_sheet` は CLI の中で処理しますが、返る数値と画像の中身は同じです。
 
 Claude Code、Cursor、Codex、Gemini CLI、VS Code、Claude Desktop で動作を確認しています。ツールは C# の static メソッドに `[McpTool]` を付けるだけで定義できます。
 

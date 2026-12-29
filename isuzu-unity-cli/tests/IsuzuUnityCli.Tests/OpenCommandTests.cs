@@ -1,3 +1,4 @@
+using System.Globalization;
 using IsuzuUnityCli.Cli;
 using IsuzuUnityCli.Commands;
 using IsuzuUnityCli.Discovery;
@@ -97,6 +98,45 @@ public sealed class OpenCommandTests : IDisposable
         Assert.Equal("unity-6000.0.35f1", Assert.Single(_started));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScenesLeftByACrashAreKeptOutOfTheWay(bool earlierOnesAreThere)
+    {
+        using var server = Editor();
+        Write("Temp/__Backupscenes/0.backup", "scene");
+        var backups = Path.Combine(_root, "Temp", "__Backupscenes");
+        var saved = Directory.GetLastWriteTime(backups).ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+
+        if (earlierOnesAreThere)
+        {
+            Write($"Logs/SceneBackups/{saved}/0.backup", "earlier");
+        }
+
+        var leftAtStart = true;
+        _onStart = () =>
+        {
+            leftAtStart = Directory.Exists(backups);
+            _running.Add(Published(server));
+        };
+
+        Assert.Equal(0, await Open());
+        Assert.False(leftAtStart);
+        var kept = Path.Combine(_root, "Logs", "SceneBackups", earlierOnesAreThere ? saved + "-2" : saved);
+        Assert.Equal("scene", File.ReadAllText(Path.Combine(kept, "0.backup")));
+        Assert.Contains(kept, _error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ScenesOfARunningEditorAreLeftAlone()
+    {
+        Write("Temp/__Backupscenes/0.backup", "scene");
+        _held = true;
+
+        await Assert.ThrowsAsync<CliException>(() => Open());
+        Assert.True(File.Exists(Path.Combine(_root, "Temp", "__Backupscenes", "0.backup")));
+    }
+
     [Fact]
     public async Task AnEditorThatHasTheProjectOpenIsNotStartedAgain()
     {
@@ -137,9 +177,11 @@ public sealed class OpenCommandTests : IDisposable
         _held = true;
         Assert.Contains("already open", (await Assert.ThrowsAsync<CliException>(() => Open())).Message);
 
-        _held = false;
+        // Still held: an Editor without the package never answers, so waiting for it is the wrong advice.
         Write("Packages/manifest.json", "{\"dependencies\":{}}");
-        Assert.Contains("does not have the package", (await Assert.ThrowsAsync<CliException>(() => Open())).Message);
+        var refusal = (await Assert.ThrowsAsync<CliException>(() => Open())).Message;
+        Assert.Contains("does not have the package", refusal);
+        Assert.Contains("\"jp.shiranui-isuzu.unity-mcp\": \"https://github.com/", refusal);
         Assert.Empty(_started);
     }
 
@@ -240,6 +282,19 @@ public sealed class OpenCommandTests : IDisposable
         Assert.Equal(1, await Open("6000.0.35f1", "--headless"));
         Assert.Contains("(1 errors)", _error.ToString());
         Assert.Contains(Line, _error.ToString());
+    }
+
+    [Fact]
+    public async Task HeadlessThatCannotResolveItsPackagesSaysWhich()
+    {
+        _alive = false;
+        Write("Packages/manifest.json", "{\"dependencies\":{\"jp.shiranui-isuzu.unity-mcp\":\"4.6.0\"}}");
+        _onStart = () => Write("Logs/isuzu-unity-cli-headless.log",
+            "start\nAn error occurred while resolving packages:\n  Project has invalid dependencies:\n    a.b: not found\nunrelated");
+
+        Assert.Equal(1, await Open("6000.0.35f1", "--headless"));
+        Assert.Contains("    a.b: not found", _error.ToString());
+        Assert.DoesNotContain("unrelated", _error.ToString());
     }
 
     [Fact]

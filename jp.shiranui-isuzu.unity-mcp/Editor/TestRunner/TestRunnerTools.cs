@@ -51,6 +51,9 @@ namespace UnityMCP.Editor.TestRunner
 
             public string Mode;
 
+            /// <summary>The assembly, filter and category asked for, worded for a message; null when none was.</summary>
+            public string Restriction;
+
             public string StartedAt;
 
             public string CompletedAt;
@@ -78,10 +81,11 @@ namespace UnityMCP.Editor.TestRunner
 
             public JObject ToJson()
             {
-                return new JObject
+                var json = new JObject
                 {
                     ["status"] = this.Status,
                     ["mode"] = this.Mode,
+                    ["restriction"] = this.Restriction,
                     ["startedAt"] = this.StartedAt,
                     ["completedAt"] = this.CompletedAt,
                     ["total"] = this.Total,
@@ -94,6 +98,16 @@ namespace UnityMCP.Editor.TestRunner
                     ["durationSeconds"] = this.DurationSeconds,
                     ["results"] = this.Results,
                 };
+
+                // "0 passed, 0 failed" reads as a pass, and a misspelt filter ends exactly so.
+                if (this.Status == "completed" && this.Total + this.Skipped == 0)
+                {
+                    json["message"] = this.Restriction == null
+                        ? "No test ran: this project has none for this mode. This is not a pass."
+                        : $"No test matched {this.Restriction}, so nothing ran. This is not a pass; check the spelling and the mode.";
+                }
+
+                return json;
             }
 
             public static TestRunSnapshot FromJson(JObject json)
@@ -102,6 +116,7 @@ namespace UnityMCP.Editor.TestRunner
                 {
                     Status = (string)json["status"] ?? "idle",
                     Mode = (string)json["mode"],
+                    Restriction = (string)json["restriction"],
                     StartedAt = (string)json["startedAt"],
                     CompletedAt = (string)json["completedAt"],
                     Total = (int?)json["total"] ?? ((int?)json["passed"] ?? 0) + ((int?)json["failed"] ?? 0) + ((int?)json["inconclusive"] ?? 0),
@@ -368,6 +383,7 @@ namespace UnityMCP.Editor.TestRunner
                 {
                     Status = "running",
                     Mode = testMode.ToString(),
+                    Restriction = Describe(assembly, filter, category),
                     StartedAt = DateTime.UtcNow.ToString("o"),
                 };
 
@@ -405,6 +421,16 @@ namespace UnityMCP.Editor.TestRunner
             };
         }
 
+        private static string Describe(string assembly, string filter, string category)
+        {
+            var parts = new[] { ("assembly", assembly), ("filter", filter), ("category", category) }
+                .Where(p => !string.IsNullOrEmpty(p.Item2))
+                .Select(p => $"{p.Item1} '{p.Item2}'")
+                .ToArray();
+
+            return parts.Length == 0 ? null : string.Join(", ", parts);
+        }
+
         [McpTool(
             "test_results",
             "Report the state of the current or most recent test run: counts, and every failure with " +
@@ -433,7 +459,8 @@ namespace UnityMCP.Editor.TestRunner
 
             if (truncated)
             {
-                results = results.Take(Math.Max(limit, 0)).ToList();
+                // Failures come first, so skipped tests cannot push one out of the reply.
+                results = results.OrderBy(r => (string)r["status"] is "passed" or "skipped").Take(Math.Max(limit, 0)).ToList();
             }
 
             snapshot["results"] = new JArray(results.Cast<object>().ToArray());

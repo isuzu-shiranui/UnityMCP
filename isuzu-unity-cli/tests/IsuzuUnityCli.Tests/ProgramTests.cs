@@ -177,6 +177,36 @@ public sealed class ProgramTests
         }
     }
 
+    [Theory]
+    [InlineData("open", "--headless", "--discard")]
+    [InlineData("close", "--discard", "--headless")]
+    [InlineData("call", "--wait-timeout", "--headless")]
+    [InlineData("tools", "--group", "--exclude")]
+    [InlineData("mcp-stdio", "--exclude", "--headless")]
+    [InlineData("setup", "--agent", "--headless")]
+    public async Task HelpAfterACommandShowsOnlyThatCommand(string command, string shown, string left)
+    {
+        foreach (var argv in new[] { new[] { command, "--help" }, ["help", command] })
+        {
+            var (context, output, _) = Context();
+
+            Assert.Equal(0, await Program.Run(argv, context));
+            Assert.StartsWith("  " + command, output.ToString());
+            Assert.Contains(shown, output.ToString());
+            Assert.DoesNotContain(left, output.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task HelpForAToolWithoutAnEditorShowsWhatCallTakes()
+    {
+        var (context, output, error) = Context();
+
+        Assert.Equal(0, await Program.Run(["call", "execute_code", "--help"], context));
+        Assert.Contains("--wait-timeout", output.ToString());
+        Assert.Contains("come from the Editor", error.ToString());
+    }
+
     [Fact]
     public async Task VersionPrintsAssemblyVersion()
     {

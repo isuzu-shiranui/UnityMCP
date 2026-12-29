@@ -58,6 +58,12 @@ public static class CallCommand
 
         var args = ToolArguments.Build(tool, parsed, readStdin: () => context.In.ReadToEnd());
         var timeout = WaitSeconds(parsed.Option("wait-timeout"));
+
+        if (LocalImageTools.Run(tool, args, parsed, context) is { } answered)
+        {
+            return answered;
+        }
+
         var instance = context.ResolveInstance(parsed);
         var raw = parsed.HasFlag("raw");
         StageTrace.Mark("resolved");
@@ -363,7 +369,7 @@ public static class CallCommand
             context.Err.WriteLine(outcome.Unreachable is not null
                 ? $"job {jobId} could not be reached when the {Format(timeout)}s wait ran out. {outcome.Unreachable}"
                 : $"job {jobId} is still running after {Format(timeout)}s and keeps running in the Editor. "
-                  + $"isuzu-unity-cli jobs {jobId} --wait picks it up again.");
+                  + $"isuzu-unity-cli jobs {jobId} --wait picks it up again. --wait-timeout <seconds> on the call waits longer.");
             return outcome.Unreachable is not null
                 ? EditorHold.TimedOut
                 : EditorHold.Report(context, await EditorHold.Read(context, outcome.Instance));

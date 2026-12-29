@@ -23,7 +23,7 @@ namespace UnityMCP.Editor.Core
         /// <summary>Gaps at or below this are the Editor's own tick interval, not a stall.</summary>
         public const long StallThresholdMs = 1000;
 
-        /// <summary>Above this the running-call text says the main thread has not run.</summary>
+        /// <summary>Above this the running-call text says the main thread is busy.</summary>
         public const long ReportThresholdMs = 5000;
 
         private readonly Func<long> utcNowTicks;
@@ -38,6 +38,16 @@ namespace UnityMCP.Editor.Core
         {
             this.utcNowTicks = utcNowTicks ?? throw new ArgumentNullException(nameof(utcNowTicks));
         }
+
+        /// <summary>Whether the main thread has run since this server started.</summary>
+        public bool HasRun => Volatile.Read(ref this.lastPumpTicks) != 0;
+
+        /// <summary>
+        /// The <c>state</c> of /health. The server listens before the Editor has finished opening
+        /// the project, so an answer alone does not mean a tool call would be served.
+        /// </summary>
+        public static string State(bool hasRun, string blockedBy) =>
+            !hasRun ? "starting" : blockedBy != null ? "busy" : "running";
 
         /// <summary>Called from the main thread each time it runs.</summary>
         public void MarkPumped()
@@ -67,7 +77,7 @@ namespace UnityMCP.Editor.Core
         /// to add: a visible dialog first, otherwise a main thread absent for longer than
         /// <see cref="ReportThresholdMs"/>.
         /// </summary>
-        public static string RunningNotice(EditorDialogs.DialogInfo dialog, long stalledMs)
+        public static string RunningNotice(EditorDialogs.DialogInfo dialog, long stalledMs, bool insideCall)
         {
             if (dialog != null)
             {
@@ -105,8 +115,12 @@ namespace UnityMCP.Editor.Core
 
             if (stalledMs > ReportThresholdMs)
             {
-                return $"The Editor main thread has not run for {stalledMs / 1000} s; " +
-                       "it may be showing a dialog this tool cannot see, importing, or compiling.";
+                return insideCall
+                    ? $"The Editor main thread has been inside a tool call for {stalledMs / 1000} s. " +
+                      "Nothing else runs until that call returns."
+                    : $"The Editor main thread has been busy for {stalledMs / 1000} s. A script, an import or " +
+                      "a compile of scripts or shaders ends on its own; a dialog this tool cannot see waits " +
+                      "for an answer.";
             }
 
             return null;
@@ -115,11 +129,11 @@ namespace UnityMCP.Editor.Core
         /// <summary>
         /// The same judgement as <see cref="RunningNotice"/>, as one word for a caller that
         /// branches rather than reads: <c>dialog</c> for a question waiting on an answer,
-        /// <c>call</c> for Unity's busy window over the caller's own call, <c>progress</c> for a
+        /// <c>call</c> for a main thread inside a tool call, <c>progress</c> for a
         /// progress window, <c>stalled</c> for a main thread away with nothing visible, and null
         /// when nothing holds it.
         /// </summary>
-        public static string BlockedBy(EditorDialogs.DialogInfo dialog, long stalledMs)
+        public static string BlockedBy(EditorDialogs.DialogInfo dialog, long stalledMs, bool insideCall)
         {
             if (dialog != null)
             {
@@ -131,7 +145,12 @@ namespace UnityMCP.Editor.Core
                 return IsProgress(dialog) ? "progress" : "dialog";
             }
 
-            return stalledMs > ReportThresholdMs ? "stalled" : null;
+            if (stalledMs <= ReportThresholdMs)
+            {
+                return null;
+            }
+
+            return insideCall ? "call" : "stalled";
         }
 
         /// <summary>
@@ -145,7 +164,10 @@ namespace UnityMCP.Editor.Core
         /// </remarks>
         private static bool IsProgress(EditorDialogs.DialogInfo dialog)
         {
-            if ((dialog.Title ?? string.Empty).StartsWith("Hold on", StringComparison.OrdinalIgnoreCase))
+            var title = dialog.Title ?? string.Empty;
+
+            if (title.StartsWith("Hold on", StringComparison.OrdinalIgnoreCase)
+                || title.IndexOf("(busy for ", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return true;
             }

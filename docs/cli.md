@@ -20,6 +20,9 @@ isuzu-unity-cli jobs <id> --wait         # 終わるまで待って、最後の�
 isuzu-unity-cli open [<フォルダー>]        # プロジェクトを Unity で開き、使えるようになるまで待つ
 isuzu-unity-cli close [<フォルダー>]       # そのプロジェクトの Unity を終了し、終わるまで待つ
 isuzu-unity-cli wait [--timeout <秒>]    # Editor が呼び出しに応じられるようになるまで待つ
+isuzu-unity-cli gpu [--wait]             # GPU の使用率・メモリ・使っているプロセスの表示、空くまで待つ
+isuzu-unity-cli profile-diff <前> <後>    # 2 回の計測を比べ、差の大きい順に並べる
+isuzu-unity-cli test-results <XML>...    # -runTests の結果の XML から、失敗したテストと理由を表示
 isuzu-unity-cli setup [--mcp] [...]      # スキルの導入と MCP エンドポイントの登録
 isuzu-unity-cli doctor [--fix]           # 何がどこに入っているかの診断と修復
 isuzu-unity-cli update [--dry-run]       # CLI とパッケージを揃えて更新
@@ -61,6 +64,8 @@ isuzu-unity-cli call play_mode_status --raw          # 結果だけでなくレ�
 - `--no-wait` を付けると、最初のレスポンスをそのまま表示して戻ります。
 
 JSON は端末では整形して出力し、パイプやリダイレクトのときは詰めて出力します。端末でも詰めたいときは `--compact` を付けてください。
+
+`render_compare` と、`save_path` を指定した `render_sheet` は、Editor に送らず CLI の中で処理します。画像ファイルを読み書きするだけなので、Editor がコンパイル中でも閉じていても実行できます。返る数値と画像の中身は MCP から呼んだときと同じです。ただし、相対パスはプロジェクトのフォルダーを基準に解決するため、そのプロジェクトを開いている Editor が必要です。8 ビット RGB / RGBA の PNG 以外の画像（JPG など）も、Editor が処理します。
 
 C# のスニペットは `--file` で渡してください。シェルと JSON エンコーダの両方に通すと、文字列リテラル中のバックスラッシュが失われます。その結果、呼び出し側からは見えない生成ソースでコンパイルエラーが起きます。`--file` はスニペットを base64 で送るので、どちらも経由しません。
 
@@ -133,6 +138,8 @@ isuzu-unity-cli verify --test                # 加えて EditMode テストを�
 isuzu-unity-cli verify --test --filter Foo   # テストを正規表現で絞る（--assembly / --category も可）
 isuzu-unity-cli verify --no-compile --test   # コンパイルを飛ばしてテストだけ
 isuzu-unity-cli verify --raw                 # 要約を JSON で
+isuzu-unity-cli verify --test --raw > before.json     # 今の失敗を保存
+isuzu-unity-cli verify --test --baseline before.json  # 新しい失敗だけで成否を決める
 ```
 
 コンパイル中は Editor のサーバーが一度停止します。`verify` はその間の接続エラーを想定して待ちます。そのあと descriptor を読み直してから続けます。`--timeout` の既定は 300 秒です。
@@ -140,6 +147,8 @@ isuzu-unity-cli verify --raw                 # 要約を JSON で
 コンパイルエラーは、最初の 5 件について該当行と前後 1 行のソースも表示します。
 
 `--test` では、完了した実行に失敗または判定不能（inconclusive）のテストがあれば終了コード 1 を返します。テストが 1 件も一致しなかったときは `tests: none matched` と表示して終了コード 1 を返します。フィルターの書き間違いを成功と取り違えないためです。スキップだけでは失敗になりません。Editor が返す詳細を制限していても、件数は実行全体の集計です。`--raw` の出力では、`tests.ranAny` がテストを 1 件でも実行したか、`tests.inconclusive` が判定不能の件数、`tests.truncated` が詳細の一部省略を示します。`tests.failures` には、Editor が返した詳細のうち、成功でもスキップでもないものだけが含まれます。
+
+`--baseline <ファイル>` に以前の `verify --test --raw` の出力を渡すと、そのとき失敗していたテストは成否に含めません。表示する失敗は新しいものだけになり、以前からの失敗は件数で示します。以前は失敗していて今回の失敗にないテストは、合格したもの（`fixed`）と、フィルターなどで実行されなかったかスキップされたもの（`did NOT run now`）に分けて挙げます。後者は直ったとは限りませんが、終了コードには影響しません。テストは完全名で照合します。Editor が名前を返す失敗は 200 件までなので、それを超えた実行は終了コード 1 になります。`--raw` では `tests.baseline` に `new`、`known`、`fixed`、`notRun`、`unnamed` が入ります。
 
 トークンが拒否されたときも descriptor を読み直します。トークンが変わっていなければ 15 秒のあいだ読み直しを続け、それでも拒否されれば終了コード 3 で停止します。`--raw` のときは、それまでに実行した手順の要約を `ok: false` として出力します。
 
@@ -175,6 +184,8 @@ isuzu-unity-cli open "/work/UnityProjects/MyGame"
 
 `--timeout` の既定は 600 秒です。時間切れになっても Unity は開いたままです。終了コードは `wait` と同じです。ほかに、準備ができる前に Unity が終了したときは 1、必要なバージョンが入っていないときは 3 を返します。
 
+Unity が前回異常終了していると、未保存のシーンのバックアップが `Temp/__Backupscenes` に残ります。そのまま起動すると、残すかどうかを尋ねる画面で止まり、サーバーも始まりません。ヘッドレスでは、確認なしで削除されます。`open` は起動の前にバックアップを `Logs/SceneBackups/<日時>` へ移し、場所を表示します。開くときは、拡張子を `.unity` に変えて `Assets` にコピーしてください。
+
 Unity 自身の起動引数は、`--` の後に書くとそのまま渡されます。
 
 ```bash
@@ -193,6 +204,12 @@ isuzu-unity-cli close "/work/UnityProjects/MyGame"
 ```
 
 ウィンドウがないため、Scene ビューやエディターのパネルは撮影できません。Game ビューは撮影でき、`position` と `look_at` で視点も変えられます。ダイアログは表示されず、Unity が既定の選択で処理を続行します。Play モードは約 60 FPS で進みます。
+
+ウィンドウがないとき、Unity は既定で描画スレッドを使わず、描画の処理もメインスレッドで行います。ウィンドウを開いた Editor に近い条件で処理時間を測るには、`-force-gfx-mt` を付けて起動します。Graphics Jobs を使うプロジェクトでは、代わりに `-force-gfx-jobs split` か `-force-gfx-jobs native` を付けます。
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" --headless -- -force-gfx-mt -releaseCodeOptimization
+```
 
 - スクリプトにコンパイルエラーがある場合、Unity はヘッドレスでは起動しません。`open` はエラー内容を表示し、終了コード 1 を返します。
 - ログはプロジェクト内の `Logs/isuzu-unity-cli-headless.log` に出力されます。
@@ -231,6 +248,77 @@ isuzu-unity-cli wait --timeout 600   # 初回のインポートが長いプロ�
 ダイアログは、見つけた時点で題名とボタンを stderr に出します。時間切れを待たずに答えられるようにするためです。答えれば、そのまま待ちが続いて 0 で終わります。
 
 終了コードは、準備ができたとき 0、オプションの誤りで 2、Editor が現れなかったとき 3、時間内に準備ができなかったとき 4、ダイアログが答えを待っているとき 5、コンパイル中・インポート中・別の呼び出しの中のとき 6 です。Editor が複数起動していて選べないときは、待たずに 3 で止まります。待っても解決しないためです。
+
+## gpu
+
+`gpu` は、グラフィックスカードごとの使用率、専用メモリと共有メモリ、使っているプロセスと、PC 全体のコミットの空きを表示します。Editor を開いていなくても使えます。Windows 専用です。
+
+```bash
+isuzu-unity-cli gpu                              # 今の状態
+isuzu-unity-cli gpu --wait                       # 使用率が 20% を下回るまで待つ
+isuzu-unity-cli gpu --wait --free-memory 4000    # 専用メモリが 4,000 MB 以上空くのも待つ
+isuzu-unity-cli gpu --wait --free-commit 60000   # PC のコミットが 60,000 MB 以上空くのも待つ
+```
+
+計測や撮影の前に `--wait` を置くと、ゲームやほかの計測が終わるまで待てます。1 秒おきに調べ、条件を 5 回続けて満たすと 0 で終わります。
+
+- `--below <パーセント>`: この使用率を下回れば空いているとみなします。既定は 20 です。
+- `--free-memory <MB>`: 専用メモリの空きも条件に加えます。
+- `--free-commit <MB>`: PC 全体のコミットの空きも条件に加えます。大きなプロジェクトをもう 1 つ開く前に、その Editor が使う量に余裕を足して指定します。すでに動いている Editor がこの後に使う量は含まれません。
+- `--adapter <名前>`: 名前にこの文字列を含むカードだけを対象にします。指定しなければ、すべてのカードが空くまで待ちます。
+- `--timeout <秒>`: 待つ上限です。既定は 300 秒です。
+
+使用率は、タスクマネージャーと同じく、最も使われているエンジンの値です。`processes` には、使用率が 1% 以上か専用メモリが 100 MB 以上のプロセスを、使用率の高い順に 8 件まで並べます。
+
+終了コードは、表示できたか空いたとき 0、カウンターを読めないとき 1、オプションの誤りで 2、時間内に空かなかったとき 4 です。4 のときは、空いていなかった理由を stderr に出します。
+
+## profile-diff
+
+`profile-diff` は、2 回の計測を比べて、差の大きい順に並べます。Editor は要りません。
+
+```bash
+isuzu-unity-cli profile-diff Logs/before.json Logs/after.json
+isuzu-unity-cli profile-diff Logs/before.json Logs/after.json --by total --top 50
+isuzu-unity-cli profile-diff before-1.json after-1.json --before before-2.json --after after-2.json
+```
+
+渡すファイルは、[`McpSnippet.Measure`](async-snippets.md) が保存したものです。自作の計測の結果も、`{"名前": [1 周目のミリ秒, 2 周目, 3 周目]}` の形にすれば渡せます。
+
+- `deltaMs`: 周の中央値どうしの差です。後のほうが速ければ負になります。
+- `noiseMs`: 同じファイルの中での周ごとの幅（最大と最小の差）です。前と後の大きいほうを使います。
+- `withinNoise`: 差が `noiseMs` 以下なら true です。変更の効果とは言えません。
+- `frameMsWithoutFileClosing`: Editor がファイルを閉じる時間を除いたフレーム時間です。前と後の両方のファイルにあるときに出します。
+- `mainThread`: [メインスレッドが 1 フレームを何に使ったか](async-snippets.md)の内訳の差です。GPU の marker が軽くなってもフレームが縮まないときは、ここで理由が分かります。
+- `host`: [計測中の PC の状態](async-snippets.md)です。決まった計算の時間が 10% を超えて違うときと、ほかのプログラムが使ったコア数が 1 を超えて違うときは、`notes` に注意を出します。GPU メモリの 99% を超えて使っていた周があるときも同じです。
+- `loggedErrors`: 計測中にエラーか例外が出た側があれば、件数とメッセージを `notes` に出します。例外で止まった処理の分だけ、速く見えるためです。
+- パッケージの版: 前と後で違うパッケージを `notes` に出します。同じプロジェクトで版を切り替えると、`Library/BurstCache` に残ったもう一方の版の機械語が使われることがあります。切り替えたときに `BurstCache` を消してから測ってください。
+- `calls`: 1 フレームあたりの呼び出し回数と、その差です。
+
+Unity を起動し直すと、同じ条件でも時間が変わります。1 回の起動の中の周だけでは、この差が `noiseMs` に入りません。前と後を別々の起動で測るときは、それぞれ 2 回以上起動して測り、2 つ目からのファイルを `--before` と `--after` で渡します（何度でも指定できます）。同じ側のファイルの周は、すべて 1 つの計測としてまとめて比べます。片方の側が 1 回の起動だけのときは、`notes` で知らせます。
+
+`--by total` は、marker が呼び出した処理も含む時間で比べます。既定は、含まない時間（`self`）です。`--top` は表示する件数で、既定は 20 です。C# の最適化の設定やフレーム数が前と後で違うときは、`notes` で知らせます。
+
+終了コードは、比べられたとき 0、ファイルかオプションの誤りで 2 です。
+
+## test-results
+
+`test-results` は、Unity の `-runTests` が `-testResults` に書き出した XML を読み、失敗したテストと理由を表示します。Editor は要りません。Editor を開いてテストを実行するときは、`verify --test` を使います。
+
+```bash
+isuzu-unity-cli test-results Logs/tests.xml
+isuzu-unity-cli test-results "Logs/tests_*.xml" --baseline Logs/before.xml
+isuzu-unity-cli test-results Logs/tests.xml --filter 'Shadow.*Moving'
+```
+
+ファイルごとの件数に続けて、失敗したテストの名前、メッセージ、スタックトレースの先頭、テストの出力を表示します。引数だけが違い、メッセージが同じ失敗は、1 つにまとめて件数を付けます。10 種類を超えるときは、1 行ずつに縮めます。スキップしたテストは、理由ごとの件数で示します。判定なし（inconclusive）は失敗と分けて表示しますが、終了コードでは `verify` と同じく失敗として扱います。
+
+- `--filter <正規表現>`: 完全な名前が一致するテストだけを、合格したものも含めて表示します。
+- `--baseline <XML>`: 以前の結果と比べ、新しい失敗、以前からの失敗、直ったもの（`fixed`）、今回は実行されなかったもの（`did NOT run now`）に分けます。以前からの失敗は 1 行ずつ示し、10 件以下なら理由も付けます。新しい失敗は、以前は合格していたものと、以前はなかったテストを区別します。1 秒以上かかったテストには、以前と今回の所要時間を付けます。何度でも指定できます。
+- `--known <ファイル>`: 理由の分かっている失敗を除きます。1 行に正規表現を 1 つ書き、`#` の後に理由を書きます。一覧にあるのに合格したものは、消し忘れとして知らせます。
+- `--expect <正規表現>`: 一致するテストが 1 件も合格か失敗の結果を出していなければ、終了コードを 1 にします。何度でも指定できます。
+- `--raw`: JSON で表示します。メッセージもスタックトレースも省略しません。
+
+終了コードは、失敗がないとき 0、失敗があるときと 1 件も実行されていないファイルがあるとき 1、ファイルかオプションの誤りで 2 です。`--baseline` の以前からの失敗と、`--known` にある失敗は数えません。`--filter` を付けると、どのファイルにも一致するテストがないときに 1 です。
 
 ## tools
 
