@@ -128,6 +128,104 @@ namespace UnityMCP.Editor.Tests
             }
         }
 
+        /// <summary>
+        /// A capture from another position sees what is there and leaves the camera where it was.
+        /// </summary>
+        [Test]
+        public void APosedCaptureLooksFromThereAndPutsTheCameraBack()
+        {
+            var rig = new GameObject("PoseTestRig");
+            var eye = new GameObject("PoseTestCamera");
+            var subject = new GameObject("PoseTestSubject");
+
+            try
+            {
+                rig.transform.SetPositionAndRotation(new Vector3(3f, 1f, 2f), Quaternion.Euler(10f, 20f, 30f));
+                eye.transform.SetParent(rig.transform);
+                eye.transform.localPosition = new Vector3(0.1f, 0.2f, 0.3f);
+                eye.transform.localRotation = Quaternion.Euler(5f, 6f, 7f);
+                var camera = eye.AddComponent<Camera>();
+                camera.fieldOfView = 47f;
+                var position = eye.transform.localPosition;
+                var rotation = eye.transform.localRotation;
+                subject.transform.position = new Vector3(0f, 0f, -500f);
+
+                var shot = ScreenshotCapture.Capture(new JObject
+                {
+                    ["view"] = "game",
+                    ["camera"] = ObjectResolve.PathOf(eye),
+                    ["focus"] = ObjectResolve.PathOf(subject),
+                    ["width"] = 64,
+                    ["height"] = 64,
+                    ["position"] = Vector(0f, 0f, -510f),
+                    ["lookAt"] = Vector(0f, 0f, -500f),
+                    ["fov"] = 30f,
+                });
+
+                Assert.That(shot["error"], Is.Null, shot["error"]?.ToString());
+                Assert.That(shot["focus"]["x"].Value<float>(), Is.EqualTo(0.5f).Within(0.01f));
+                Assert.That(shot["focus"]["distance"].Value<float>(), Is.EqualTo(10f).Within(0.01f));
+                Assert.That(eye.transform.localPosition.Equals(position), Is.True);
+                Assert.That(eye.transform.localRotation.Equals(rotation), Is.True);
+                Assert.That(camera.fieldOfView, Is.EqualTo(47f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(subject);
+                Object.DestroyImmediate(eye);
+                Object.DestroyImmediate(rig);
+            }
+        }
+
+        [Test]
+        public void ARefusedPoseLeavesTheCameraWhereItWas()
+        {
+            var eye = new GameObject("PoseTestCamera");
+
+            try
+            {
+                var camera = eye.AddComponent<Camera>();
+                var path = ObjectResolve.PathOf(eye);
+
+                var nowhere = Assert.Throws<McpScreenshotException>(() => ScreenshotCapture.Capture(new JObject
+                {
+                    ["view"] = "game", ["camera"] = path,
+                    ["position"] = Vector(1f, 2f, 3f), ["lookAt"] = Vector(1f, 2f, 3f),
+                }));
+                Assert.That(nowhere.Message, Does.Contain("look_at"));
+                Assert.That(eye.transform.position, Is.EqualTo(Vector3.zero));
+
+                camera.orthographic = true;
+                var flat = Assert.Throws<McpScreenshotException>(() => ScreenshotCapture.Capture(new JObject
+                {
+                    ["view"] = "game", ["camera"] = path, ["fov"] = 30f,
+                }));
+                Assert.That(flat.Message, Does.Contain("orthographic"));
+            }
+            finally
+            {
+                Object.DestroyImmediate(eye);
+            }
+        }
+
+        [Test]
+        public void APoseThatCannotBeMeantIsRefused()
+        {
+            Assert.That(
+                Assert.Throws<McpScreenshotException>(
+                    () => EditorTools.CaptureScreenshot(view: "inspector", position: Vector(0f, 0f, 0f))).Message,
+                Does.Contain("read off the screen"));
+            Assert.That(
+                Assert.Throws<McpScreenshotException>(
+                    () => EditorTools.CaptureScreenshot(
+                        lookAt: Vector(0f, 0f, 1f), rotation: Vector(0f, 0f, 0f))).Message,
+                Does.Contain("give one of them"));
+            Assert.Throws<McpScreenshotException>(() => EditorTools.CaptureScreenshot(fov: 180f));
+        }
+
+        private static JObject Vector(float x, float y, float z) =>
+            new() { ["x"] = x, ["y"] = y, ["z"] = z };
+
         [Test]
         public void AWarmupOutsideItsRangeIsRefused()
         {

@@ -20,6 +20,9 @@ public sealed class ParsedArgs
     public OrderedDictionary<string, List<string>> Repeats { get; } = new(StringComparer.Ordinal);
     public List<string> Flags { get; } = new();
 
+    /// <summary>Everything after a lone <c>--</c>, as it was typed.</summary>
+    public List<string> Rest { get; } = new();
+
     public bool HasFlag(string name) => Flags.Contains(name, StringComparer.Ordinal);
 
     public string? Option(string name) => Options.TryGetValue(name, out var value) ? value : null;
@@ -40,14 +43,14 @@ public static class ArgParser
     /// </remarks>
     public static readonly IReadOnlySet<string> CallReservedOptions = new HashSet<string>(StringComparer.Ordinal)
     {
-        "json", "project", "file", "raw", "help", "version", "compact", "args-file", "no-wait", "wait-timeout",
+        "json", "project", "file", "raw", "help", "version", "compact", "args-file", "no-wait", "wait-timeout", "bare",
     };
 
     /// <summary>Options the CLI consumes itself; they are never forwarded to a tool.</summary>
     public static readonly IReadOnlySet<string> CliOnlyOptions = new HashSet<string>(StringComparer.Ordinal)
     {
         "json", "project", "file", "raw", "help", "agent", "client", "yes", "no-skill", "mcp", "scope", "fix", "version",
-        "group", "compact", "release", "args-file", "no-wait", "wait-timeout", "search", "long",
+        "group", "compact", "release", "args-file", "no-wait", "wait-timeout", "bare", "search", "long",
     };
 
     /// <summary>
@@ -72,13 +75,16 @@ public static class ArgParser
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
         {
             ["tools"] = new HashSet<string>(StringComparer.Ordinal) { "long" },
-            ["call"] = new HashSet<string>(StringComparer.Ordinal) { "no-wait" },
+            ["call"] = new HashSet<string>(StringComparer.Ordinal) { "no-wait", "bare" },
             ["verify"] = new HashSet<string>(StringComparer.Ordinal) { "test", "no-compile" },
             ["jobs"] = new HashSet<string>(StringComparer.Ordinal) { "wait" },
+            ["gpu"] = new HashSet<string>(StringComparer.Ordinal) { "wait" },
             ["update"] = new HashSet<string>(StringComparer.Ordinal) { "dry-run" },
             ["setup"] = new HashSet<string>(StringComparer.Ordinal) { "mcp", "no-skill" },
             ["uninstall"] = new HashSet<string>(StringComparer.Ordinal) { "yes", "no-skill" },
             ["doctor"] = new HashSet<string>(StringComparer.Ordinal) { "fix" },
+            ["open"] = new HashSet<string>(StringComparer.Ordinal) { "headless" },
+            ["close"] = new HashSet<string>(StringComparer.Ordinal) { "discard" },
         };
 
     private static bool IsValueless(string command, string name) =>
@@ -92,8 +98,18 @@ public static class ArgParser
         var repeats = new OrderedDictionary<string, List<string>>(StringComparer.Ordinal);
         var flags = new List<string>();
         var command = "";
+        var end = argv.Count;
 
         for (var i = 0; i < argv.Count; i++)
+        {
+            if (argv[i] == "--")
+            {
+                end = i;
+                break;
+            }
+        }
+
+        for (var i = 0; i < end; i++)
         {
             var token = argv[i];
 
@@ -115,7 +131,7 @@ public static class ArgParser
             }
 
             var name = token.Substring(2);
-            var next = i + 1 < argv.Count ? argv[i + 1] : null;
+            var next = i + 1 < end ? argv[i + 1] : null;
 
             if (next is null || next.StartsWith("--", StringComparison.Ordinal)
                 || IsValueless(command, name))
@@ -151,6 +167,7 @@ public static class ArgParser
         }
 
         result.Flags.AddRange(flags);
+        result.Rest.AddRange(argv.Skip(end + 1));
         return result;
     }
 

@@ -40,20 +40,24 @@ public static class Program
             return 0;
         }
 
-        if (parsed.HasFlag("help") || parsed.Command.Length == 0 || parsed.Command == "help")
-        {
-            context.Out.WriteLine(Usage.Text);
-            return 0;
-        }
-
         try
         {
+            if (parsed.HasFlag("help") || parsed.Command.Length == 0 || parsed.Command == "help")
+            {
+                return await Help(parsed, context);
+            }
+
             RefuseMissingValues(parsed);
             // 'call' forwards what it does not recognise to the tool, which refuses what it does
             // not declare. Every other command consumes its options itself and had nowhere to put
             // a misspelling, so it dropped it: 'setup --agnet codex' reads as no --agent at all,
             // and --agent defaults to every installed agent — writing to configs the caller never
             // named, under a reply that reads like success.
+            if (parsed.Rest.Count > 0 && parsed.Command != "open")
+            {
+                throw new CliException($"'{parsed.Command}' takes nothing after '--'. Only 'open' does, for Unity.", 2);
+            }
+
             if (parsed.Command != "call")
             {
                 RefuseUnknownOptions(parsed);
@@ -83,6 +87,21 @@ public static class Program
                     break;
                 case "wait":
                     code = await WaitCommand.Run(parsed, context);
+                    break;
+                case "open":
+                    code = await OpenCommand.Run(parsed, context);
+                    break;
+                case "close":
+                    code = await CloseCommand.Run(parsed, context);
+                    break;
+                case "gpu":
+                    code = await GpuCommand.Run(parsed, context);
+                    break;
+                case "profile-diff":
+                    code = ProfileDiffCommand.Run(parsed, context);
+                    break;
+                case "test-results":
+                    code = TestResultsCommand.Run(parsed, context);
                     break;
                 case "mcp-stdio":
                     code = await McpStdioCommand.Run(parsed, context);
@@ -127,6 +146,13 @@ public static class Program
         catch (UnityError e)
         {
             context.ReportError(e.Code, e.Message);
+
+            if (parsed.Command == "call" && e.Code == "invalid_params" && parsed.Option("timeout") is not null)
+            {
+                context.Err.WriteLine(
+                    "To wait longer for a call that keeps running, use --wait-timeout <seconds> (120 by default).");
+            }
+
             return 1;
         }
         catch (OperationCanceledException) when (context.Cancellation.IsCancellationRequested)
@@ -134,6 +160,44 @@ public static class Program
             context.Err.WriteLine("interrupted");
             return 130;
         }
+    }
+
+    /// <summary>Prints what a command takes, or for <c>call &lt;tool&gt;</c> what the tool takes.</summary>
+    private static async Task<int> Help(ParsedArgs parsed, CommandContext context)
+    {
+        var asked = parsed.Command == "help" ? parsed.Positional : parsed.Positional.Prepend(parsed.Command).ToList();
+        var command = asked.Count > 0 ? asked[0] : "";
+
+        if (command == "call" && asked.Count > 1)
+        {
+            var arguments = new List<string> { "tools", asked[1] };
+
+            if (parsed.Option("project") is { } project)
+            {
+                arguments.AddRange(["--project", project]);
+            }
+
+            try
+            {
+                var code = await ToolsCommand.Run(ArgParser.Parse(arguments), context);
+
+                if (code == 0)
+                {
+                    context.Out.WriteLine(
+                        "'isuzu-unity-cli call --help' lists what call itself takes, --wait-timeout <seconds> among it.");
+                }
+
+                return code;
+            }
+            catch (CliException e) when (e.ExitCode == 3)
+            {
+                context.Err.WriteLine($"The arguments of {asked[1]} come from the Editor. {e.Message}");
+            }
+        }
+
+        var options = OptionsPerCommand.TryGetValue(command, out var accepted) ? accepted : [];
+        context.Out.WriteLine(Usage.For(command, options) ?? Usage.Text);
+        return 0;
     }
 
     /// <summary>What each command accepts, beyond the three every command takes.</summary>
@@ -151,11 +215,16 @@ public static class Program
             ["verify"] = new[]
             {
                 "project", "no-compile", "test", "test-mode", "assembly", "filter", "category",
-                "timeout", "logs", "raw",
+                "baseline", "timeout", "logs", "raw",
             },
             ["health"] = new[] { "project", "raw" },
             ["jobs"] = new[] { "project", "raw", "wait", "timeout" },
             ["wait"] = new[] { "project", "raw", "timeout" },
+            ["open"] = new[] { "project", "raw", "timeout", "headless" },
+            ["close"] = new[] { "project", "timeout", "discard" },
+            ["gpu"] = new[] { "wait", "below", "free-memory", "free-commit", "adapter", "timeout" },
+            ["profile-diff"] = new[] { "by", "top", "before", "after" },
+            ["test-results"] = new[] { "filter", "baseline", "known", "expect", "raw" },
             ["mcp-stdio"] = new[] { "project", "group", "exclude", "read-only" },
             ["setup"] = new[] { "agent", "client", "mcp", "scope", "group", "no-skill", "project" },
             ["doctor"] = new[] { "fix" },
@@ -174,10 +243,13 @@ public static class Program
             : parsed.Command switch
             {
                 "tools" => new[] { "project", "group", "search" },
-                "verify" => new[] { "project", "test-mode", "assembly", "filter", "category", "timeout", "logs" },
+                "verify" => new[] { "project", "test-mode", "assembly", "filter", "category", "baseline", "timeout", "logs" },
                 "health" => new[] { "project" },
                 "jobs" => new[] { "project", "timeout" },
-                "wait" => new[] { "project", "timeout" },
+                "wait" or "open" or "close" => new[] { "project", "timeout" },
+                "gpu" => new[] { "below", "free-memory", "free-commit", "adapter", "timeout" },
+                "profile-diff" => new[] { "by", "top", "before", "after" },
+                "test-results" => new[] { "filter", "baseline", "known", "expect" },
                 "mcp-stdio" => new[] { "project", "group", "exclude" },
                 "setup" => new[] { "agent", "client", "scope", "project" },
                 "update" => new[] { "project", "release" },

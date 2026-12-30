@@ -124,6 +124,16 @@ try {
         }
 
         [Test]
+        public void CountsALogLineThatRepeatsInARow()
+        {
+            var result = Run("for (var i = 0; i < 3; i++) Debug.Log(\"same\"); Debug.Log(\"other\"); Debug.Log(\"same\"); Debug.Log(\"same\"); return 1;");
+
+            Assert.That(
+                result["output"].Value<string>().Replace("\r\n", "\n"),
+                Is.EqualTo("[Log] same (x3)\n[Log] other\n[Log] same (x2)"));
+        }
+
+        [Test]
         public void AcceptsBase64EncodedCode()
         {
             // Base64 exists so a snippet cannot be corrupted by the JSON escaping layers it

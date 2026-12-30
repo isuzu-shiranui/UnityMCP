@@ -45,6 +45,7 @@ namespace UnityMCP.Editor.Core
         private readonly Queue<WorkItem> queue = new();
         private readonly object gate = new();
         private string stoppedReason;
+        private volatile bool isRunningWork;
 
         /// <summary>
         /// Log lines produced on worker threads, flushed from <see cref="Pump"/>.
@@ -68,6 +69,9 @@ namespace UnityMCP.Editor.Core
         /// anything is queued. The server uses it to record when the main thread last ran.
         /// </summary>
         public Action Pumped { get; set; }
+
+        /// <summary>Whether the main thread is inside an item right now. Readable from any thread.</summary>
+        public bool IsRunningWork => this.isRunningWork;
 
         /// <summary>Number of items waiting to start.</summary>
         public int PendingCount
@@ -159,9 +163,10 @@ namespace UnityMCP.Editor.Core
                 }
             }
 
-            var stopwatch = Stopwatch.StartNew();
+            // This runs on every Editor update, so the idle path allocates nothing.
+            var deadline = Stopwatch.GetTimestamp() + (PumpBudgetMs * Stopwatch.Frequency / 1000);
 
-            while (stopwatch.ElapsedMilliseconds < PumpBudgetMs)
+            while (Stopwatch.GetTimestamp() < deadline)
             {
                 WorkItem item;
 
@@ -180,7 +185,10 @@ namespace UnityMCP.Editor.Core
                 }
 
                 // Run outside the lock so a slow item cannot block other workers from enqueuing.
+                // Run reports a failure through the item and does not throw.
+                this.isRunningWork = true;
                 item.Run();
+                this.isRunningWork = false;
             }
         }
 

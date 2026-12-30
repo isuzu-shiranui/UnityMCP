@@ -465,7 +465,7 @@ namespace UnityMCP.Editor.Tools
         /// <summary>
         /// Reads {x, y, z}, leaving out axes alone rather than zeroing them.
         /// </summary>
-        private static Vector3 ReadVector(JObject source, Vector3 fallback, string argumentName)
+        internal static Vector3 ReadVector(JObject source, Vector3 fallback, string argumentName)
         {
             float Axis(string key, float current)
             {

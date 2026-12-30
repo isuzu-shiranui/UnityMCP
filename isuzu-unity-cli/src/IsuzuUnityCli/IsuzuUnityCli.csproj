@@ -5,7 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>isuzu-unity-cli</AssemblyName>
     <RootNamespace>IsuzuUnityCli</RootNamespace>
-    <Version>4.5.0</Version>
+    <Version>4.6.0</Version>
     <!-- The version resource of the Windows binary. SignPath refuses to sign a file whose
          product name or version differs from what .signpath/artifact-configuration.xml expects,
          and the SDK would otherwise append the commit hash to the product version. -->
@@ -50,6 +50,12 @@
     <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
 
+  <PropertyGroup Condition="$(RuntimeIdentifier.EndsWith('-x64'))">
+    <!-- SSE4.2: Intel from about 2009, AMD from 2011 to 2013. Without it the compiler may assume SSE2 only and
+         replaces each Vector128 shuffle and blend with a chain of instructions. -->
+    <IlcInstructionSet>x86-64-v2</IlcInstructionSet>
+  </PropertyGroup>
+
   <!--
     Every file of the skill, named by its path under the skill folder. A wildcard rather than a
     list because a reference page added to the folder and left out of the build installs as a
@@ -58,6 +64,10 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\skills\isuzu-unity-cli\**\*.md"
                       LogicalName="skills/isuzu-unity-cli/$([System.String]::Copy('%(RecursiveDir)%(Filename)%(Extension)').Replace('\','/'))" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="IsuzuUnityCli.Tests" />
   </ItemGroup>
 
   <ItemGroup>

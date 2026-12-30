@@ -7,6 +7,7 @@ using System.Reflection;
 using Newtonsoft.Json.Linq;
 
 using UnityEditor;
+using UnityEditor.Compilation;
 
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -51,6 +52,12 @@ namespace UnityMCP.Editor.Tools
         /// <summary>Frames one call may sample. Beyond this the caller is waiting, not measuring.</summary>
         private const int MaxProfiledFrames = 300;
 
+        /// <summary>Markers one ranking may list; past this it is a dump, not an answer.</summary>
+        private const int MaxTop = 50;
+
+        /// <summary>How long a ranking waits for the Profiler to take in frames that already ran.</summary>
+        private const double MaxRankingLagSeconds = 5;
+
         /// <summary>Markers one call may name, each of which costs a recorder for the window.</summary>
         private const int MaxMarkers = 20;
 
@@ -59,8 +66,8 @@ namespace UnityMCP.Editor.Tools
             "Where a frame's time and its garbage go, sampled over a window of frames. This is the " +
             "answer to 'why is it slow': CPU total, main thread, render thread and GPU, each as a " +
             "median and a worst frame, plus the bytes allocated per frame. Counts of draw calls " +
-            "and triangles are not here - render_stats reports the last frame's. Name markers to " +
-            "sample your own ProfilerMarkers alongside. The numbers are worth reading in play " +
+            "and triangles are not here - render_stats reports the last frame's. 'top' ranks the " +
+            "costliest markers when you do not know their names; 'markers' samples ones you do. The numbers are worth reading in play " +
             "mode; in edit mode they describe the Editor drawing its own windows, and the reply " +
             "says which it measured so one is not read as the other.",
             Idempotency = McpIdempotency.Safe,
@@ -73,8 +80,18 @@ namespace UnityMCP.Editor.Tools
                                + "is reported twice: its CPU time under its name, and its GPU time "
                                + "under '<name> (gpu)', which is what a render pass named by its "
                                + "ProfilingSampler costs.")]
-            string[] markers = null)
+            string[] markers = null,
+            [McpArg("top", "Also rank this many markers, 1 to 50: the main thread by self and by total "
+                           + "time, the other threads by self time, and the GPU. It records a second "
+                           + "window of as many frames with the Profiler on, so its cost stays out of "
+                           + "'counters', and adds those frames to the Profiler window's history.")]
+            int? top = null)
         {
+            if (top < 1 || top > MaxTop)
+            {
+                throw new McpToolException("invalid_params", $"'top' takes 1 to {MaxTop}; {top} is outside that.");
+            }
+
             if (frames < 1 || frames > MaxProfiledFrames)
             {
                 throw new McpToolException(
@@ -91,12 +108,14 @@ namespace UnityMCP.Editor.Tools
             }
 
             return new DeferredToolResult(
-                FrameSequencer.Run(ProfileSequence(frames, markers), "render_profile_frame"));
+                FrameSequencer.Run(ProfileSequence(frames, markers, top), "render_profile_frame"));
         }
 
-        private static IEnumerator<FrameStep> ProfileSequence(int frames, string[] markers)
+        private static IEnumerator<FrameStep> ProfileSequence(int frames, string[] markers, int? top)
         {
             var profiler = new FrameProfiler(frames, markers);
+            MarkerRanking ranking = null;
+            using var pace = new GpuPace();
 
             try
             {
@@ -106,6 +125,7 @@ namespace UnityMCP.Editor.Tools
                 // anything is read; reading now returns a window of nothing.
                 for (var i = 0; i < frames; i++)
                 {
+                    pace.Next();
                     yield return FrameStep.Wait();
                 }
 
@@ -115,6 +135,8 @@ namespace UnityMCP.Editor.Tools
                 {
                     ["requestedFrames"] = frames,
                     ["playing"] = EditorApplication.isPlaying,
+                    ["codeOptimization"] = CompilationPipeline.codeOptimization.ToString().ToLowerInvariant(),
+                    ["renderingThreading"] = SystemInfo.renderingThreadingMode.ToString(),
                     ["counters"] = counters,
                 };
 
@@ -124,6 +146,20 @@ namespace UnityMCP.Editor.Tools
                 {
                     notes.Add("Edit mode: these are the Editor's own frames, not the game's. "
                         + "play_mode_play first for figures that describe the game.");
+                }
+
+                var optimizationNote = FrameProfiler.OptimizationNote(CompilationPipeline.codeOptimization);
+
+                if (optimizationNote != null)
+                {
+                    notes.Add(optimizationNote);
+                }
+
+                var renderThreadNote = FrameProfiler.RenderThreadNote(Application.isBatchMode, SystemInfo.renderingThreadingMode);
+
+                if (renderThreadNote != null)
+                {
+                    notes.Add(renderThreadNote);
                 }
 
                 if (profiler.Silent.Count > 0)
@@ -153,6 +189,38 @@ namespace UnityMCP.Editor.Tools
                     result["unavailable"] = new JArray(missing);
                 }
 
+                if (top.HasValue)
+                {
+                    profiler.Dispose();
+                    ranking = new MarkerRanking(frames);
+
+                    var givesUpAt = EditorApplication.timeSinceStartup + MaxRankingLagSeconds;
+
+                    for (var i = 0; i < frames || (ranking.Recorded < frames && EditorApplication.timeSinceStartup < givesUpAt); i++)
+                    {
+                        pace.Next();
+                        yield return FrameStep.Wait();
+                    }
+
+                    var ranked = ranking.Read(top.Value);
+                    result["top"] = ranked;
+
+                    if ((int)ranked["frames"] < frames)
+                    {
+                        notes.Add($"The Profiler recorded {(int)ranked["frames"]} of {frames} frames for 'top'.");
+                    }
+
+                    if (!ranked["gpu"].HasValues)
+                    {
+                        notes.Add("No marker reported GPU time. "
+                            + (!SystemInfo.supportsGpuRecorder
+                                ? "This graphics device does not report GPU timings."
+                                : Application.isBatchMode
+                                    ? "Without a window Unity draws no camera by itself; call Camera.Render each frame."
+                                    : "Only markers sampled into a command buffer do, on frames a camera renders."));
+                    }
+                }
+
                 if (notes.Count > 0)
                 {
                     result["notes"] = notes;
@@ -162,6 +230,7 @@ namespace UnityMCP.Editor.Tools
             }
             finally
             {
+                ranking?.Dispose();
                 profiler.Dispose();
             }
         }
@@ -602,6 +671,180 @@ namespace UnityMCP.Editor.Tools
         }
 
         [McpTool(
+            "render_sheet",
+            "Put several images side by side in one picture, or enlarge a part of one. Looking at one " +
+            "sheet costs less than opening each picture, and nothing outside Unity is needed to make " +
+            "it. 'crop' cuts the same part out of every image, which is how a small difference " +
+            "between captures is seen. render_compare measures a difference; this shows it.",
+            Idempotency = McpIdempotency.Unsafe)]
+        public static JObject Sheet(
+            [McpArg("paths", "PNG or JPG files, in reading order.", Required = true)]
+            string[] paths = null,
+            [McpArg("columns", "Images per row. Omit for one row up to three images, and a square-ish " +
+                               "sheet beyond that.")]
+            int? columns = null,
+            [McpArg("cell_width", "Width of each image on the sheet, in pixels. A smaller source is " +
+                                  "enlarged without smoothing, so its pixels stay visible.")]
+            int cellWidth = 480,
+            [McpArg("crop", "Part of each image to show: x, y, width and height as fractions from 0 to 1, " +
+                            "from the top left corner. A field left out is 0 for x and y, and the rest " +
+                            "of the image for width and height.")]
+            JObject crop = null,
+            [McpArg("save_path", "Write the PNG here and return the path instead of the image.")]
+            string savePath = null)
+        {
+            if (paths == null || paths.Length == 0)
+            {
+                throw new McpToolException("invalid_params", "'paths' needs at least one image.");
+            }
+
+            if (columns < 1 || cellWidth < 1)
+            {
+                throw new McpToolException("invalid_params", "'columns' and 'cell_width' must be at least 1.");
+            }
+
+            var region = SheetRegion(crop);
+            var perRow = Math.Min(
+                columns ?? (paths.Length <= 3 ? paths.Length : (int)Math.Ceiling(Math.Sqrt(paths.Length))),
+                paths.Length);
+            var width = perRow * (long)cellWidth + (perRow - 1) * SheetGap;
+
+            // Before any image is read: the width is known from the arguments alone.
+            RefuseOversizedSheet(width, 1);
+
+            var cells = new List<(Color32[] Pixels, int Height)>();
+            var rowHeights = new int[(paths.Length + perRow - 1) / perRow];
+            var height = (rowHeights.Length - 1) * (long)SheetGap;
+
+            for (var i = 0; i < paths.Length; i++)
+            {
+                var source = LoadPng(paths[i], "paths");
+
+                try
+                {
+                    cells.Add(SheetCell(source, region, cellWidth));
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(source);
+                }
+
+                // Checked as it grows, so a sheet that cannot fit stops before every image is held.
+                var grown = cells[i].Height - rowHeights[i / perRow];
+
+                if (grown > 0)
+                {
+                    rowHeights[i / perRow] += grown;
+                    height += grown;
+                    RefuseOversizedSheet(width, height);
+                }
+            }
+
+            var sheet = new Texture2D((int)width, (int)height, TextureFormat.RGB24, false);
+
+            try
+            {
+                PixelScan.FillWhite(sheet);
+                var top = 0;
+
+                for (var row = 0; row < rowHeights.Length; row++)
+                {
+                    for (var column = 0; column < perRow && row * perRow + column < cells.Count; column++)
+                    {
+                        var (pixels, cellHeight) = cells[row * perRow + column];
+                        // Texture rows count up from the bottom.
+                        sheet.SetPixels32(
+                            column * (cellWidth + SheetGap), (int)height - top - cellHeight,
+                            cellWidth, cellHeight, pixels);
+                    }
+
+                    top += rowHeights[row] + SheetGap;
+                }
+
+                var result = ScreenshotCapture.Deliver(
+                    sheet.EncodeToPNG(), "sheet", (int)width, (int)height, savePath);
+                result.Remove("note");
+                result["columns"] = perRow;
+                return result;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(sheet);
+            }
+        }
+
+        private const int SheetGap = 8;
+        private const int MaxSheetEdge = 4096;
+
+        private static void RefuseOversizedSheet(long width, long height)
+        {
+            if (width > MaxSheetEdge || height > MaxSheetEdge)
+            {
+                throw new McpToolException(
+                    "invalid_params",
+                    $"The sheet would pass {MaxSheetEdge} pixels ({width}x{height}). Lower 'cell_width', change " +
+                    "'columns', or pass fewer images.");
+            }
+        }
+
+        private static Rect SheetRegion(JObject crop)
+        {
+            float Field(string name, float fallback)
+            {
+                var token = crop?[name];
+
+                if (token == null || token.Type == JTokenType.Null)
+                {
+                    return fallback;
+                }
+
+                if (token.Type != JTokenType.Float && token.Type != JTokenType.Integer)
+                {
+                    throw new McpToolException("invalid_params", $"'crop.{name}' must be a number, not {token.Type}.");
+                }
+
+                return token.Value<float>();
+            }
+
+            var unknown = crop?.Properties()
+                .FirstOrDefault(p => p.Name != "x" && p.Name != "y" && p.Name != "width" && p.Name != "height");
+
+            if (unknown != null)
+            {
+                throw new McpToolException(
+                    "invalid_params", $"'crop' has x, y, width and height, not '{unknown.Name}'.");
+            }
+
+            var x = Field("x", 0f);
+            var y = Field("y", 0f);
+            var region = new Rect(x, y, Field("width", 1f - x), Field("height", 1f - y));
+
+            // Written so that NaN fails it too.
+            if (!(region.x >= 0f && region.y >= 0f && region.width > 0f && region.height > 0f
+                  && region.xMax <= 1.0001f && region.yMax <= 1.0001f))
+            {
+                throw new McpToolException(
+                    "invalid_params", "'crop' takes fractions of the image, and the part it names has to lie inside it.");
+            }
+
+            return region;
+        }
+
+        /// <summary>Scales one region to a cell, averaging when it shrinks and repeating pixels when it grows.</summary>
+        private static (Color32[] Pixels, int Height) SheetCell(Texture2D source, Rect region, int cellWidth)
+        {
+            var left = Mathf.Min(Mathf.RoundToInt(region.x * source.width), source.width - 1);
+            var top = Mathf.Min(Mathf.RoundToInt(region.y * source.height), source.height - 1);
+            var width = Mathf.Clamp(Mathf.RoundToInt(region.width * source.width), 1, source.width - left);
+            var height = Mathf.Clamp(Mathf.RoundToInt(region.height * source.height), 1, source.height - top);
+            var scaledHeight = Math.Max(1L, (long)Math.Round((double)height * cellWidth / width));
+            RefuseOversizedSheet(cellWidth, scaledHeight);
+            var cellHeight = (int)scaledHeight;
+            var bottom = source.height - top - height;
+            return (PixelScan.Scale(source, left, bottom, width, height, cellWidth, cellHeight), cellHeight);
+        }
+
+        [McpTool(
             "render_compare",
             "Compare two captured images and report how they differ, in numbers. Use this instead of " +
             "looking at both pictures: capture with save_path, toggle the thing under test, capture " +
@@ -657,44 +900,9 @@ namespace UnityMCP.Editor.Tools
 
             try
             {
-                var pa = a.GetPixels32();
-                var pb = b.GetPixels32();
-
                 var cells = Math.Max(1, Math.Min(grid, 32));
-                var cellCounts = new int[cells * cells];
-
-                long changed = 0;
-                long sumDelta = 0;
-                var maxDelta = 0;
-                int minX = a.width, minY = a.height, maxX = -1, maxY = -1;
-
-                for (var i = 0; i < pa.Length; i++)
-                {
-                    var dr = Math.Abs(pa[i].r - pb[i].r);
-                    var dg = Math.Abs(pa[i].g - pb[i].g);
-                    var db = Math.Abs(pa[i].b - pb[i].b);
-                    var delta = Math.Max(dr, Math.Max(dg, db));
-
-                    if (delta <= threshold)
-                    {
-                        continue;
-                    }
-
-                    changed++;
-                    sumDelta += delta;
-                    maxDelta = Math.Max(maxDelta, delta);
-
-                    var x = i % a.width;
-                    var y = i / a.width;
-
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-
-                    cellCounts[(y * cells / a.height) * cells + (x * cells / a.width)]++;
-                }
-
+                var found = PixelScan.Compare(a, b, threshold, cells);
+                var changed = found.Changed;
                 var total = (long)a.width * a.height;
 
                 var result = new JObject
@@ -705,8 +913,8 @@ namespace UnityMCP.Editor.Tools
                     ["changedPixels"] = changed,
                     ["changedRatio"] = total == 0 ? 0d : Math.Round((double)changed / total, 6),
                     ["identical"] = changed == 0,
-                    ["meanDelta"] = changed == 0 ? 0d : Math.Round((double)sumDelta / changed, 2),
-                    ["maxDelta"] = maxDelta,
+                    ["meanDelta"] = changed == 0 ? 0d : Math.Round((double)found.SumDelta / changed, 2),
+                    ["maxDelta"] = found.MaxDelta,
                     ["threshold"] = threshold,
                 };
 
@@ -714,10 +922,10 @@ namespace UnityMCP.Editor.Tools
                 {
                     result["boundingBox"] = new JObject
                     {
-                        ["x"] = minX,
-                        ["y"] = minY,
-                        ["width"] = maxX - minX + 1,
-                        ["height"] = maxY - minY + 1,
+                        ["x"] = found.MinX,
+                        ["y"] = found.MinY,
+                        ["width"] = found.MaxX - found.MinX + 1,
+                        ["height"] = found.MaxY - found.MinY + 1,
                     };
 
                     // A grid of counts is a picture of where the change is, in a few dozen numbers
@@ -738,7 +946,7 @@ namespace UnityMCP.Editor.Tools
                             var wide = Span(col, a.width, cells);
                             var pixels = Math.Max(1, wide * high);
 
-                            cols.Add(Math.Round((double)cellCounts[row * cells + col] / pixels, 3));
+                            cols.Add(Math.Round((double)found.Cells[row * cells + col] / pixels, 3));
                         }
 
                         rows.Add(cols);

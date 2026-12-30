@@ -165,6 +165,9 @@ public static class DescriptorStore
                 case "protocolVersion":
                     d.ProtocolVersion = reader.GetString() ?? "";
                     break;
+                case "headless":
+                    d.Headless = reader.TokenType == JsonTokenType.True;
+                    break;
                 case "endpoint":
                     d.Endpoint = reader.GetString() ?? "";
                     break;

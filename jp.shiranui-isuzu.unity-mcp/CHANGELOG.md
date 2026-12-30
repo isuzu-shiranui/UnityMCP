@@ -2,6 +2,59 @@
 
 ## [Unreleased]
 
+## [4.6.0] - 2026-12-29
+
+### Added
+- `asset_refresh` imports whatever changed on disk, without a path. When a script changed, the CLI waits for the compile and the domain reload to finish, and exits 1 with `error [compile_failed]` if it does not compile.
+- `call execute_code --bare` prints only the snippet's return value: a string without quotes or escapes, anything else as JSON. Log output and the other fields of the reply go to stderr, and a failed snippet leaves stdout empty.
+- `capture_screenshot` takes `position`, `look_at`, `rotation` and `fov` to render the game or scene view from another viewpoint. The camera is restored after every render, including each of the `warmup_frames`, so a cancelled call or a domain reload cannot leave it moved.
+- `isuzu-unity-cli open [folder]` opens a project in the Unity version it was saved with and returns once the Editor is ready to accept calls. It never falls back to another version, waits for an Editor that already has the project open instead of starting a second one, and ends at once if Unity closes before it is ready. Scenes that Unity backed up before a crash are moved to `Logs/SceneBackups`, because the next start would stop at a dialog about them, or delete them when headless.
+- `isuzu-unity-cli open --headless` opens a project without a window and supports every tool that does not need one: compilation, tests, Play mode, C#, and Game view captures. It uses almost no CPU while idle. If scripts fail to compile, Unity does not start headless and the command prints the errors.
+- `isuzu-unity-cli open <folder> -- <arguments>` passes Unity's own launch arguments, such as `-desiredWorkerCount 2`, to the Editor it starts.
+- `isuzu-unity-cli close [folder]` closes the Unity Editor that has a project open and returns once the process has exited. It refuses to close when there are unsaved changes unless `--discard` is passed, never force-kills the process, and never targets an Editor simply because it is the only one running. The tool behind it is `editor_quit`.
+- `isuzu-unity-cli gpu` shows the load, the memory and the processes of each graphics card, and `gpu --wait` returns once they are free. It needs no Editor, so it can go before a measurement or a capture. `--free-commit <MB>` also waits until the machine has memory for another Editor. Windows only.
+- `McpSnippet.Measure` in `execute_code` measures the same frames over several laps, moving a camera along a path if asked, and saves the time and calls of every marker in each lap. `beginLap` puts the scene back at the start of each lap, and `warmupLaps` runs laps first that are not measured. `frameMsWithoutFileClosing` leaves out the time the Editor spends closing files, which a player does not. `mainThread` splits each frame into work of the main thread and waits for the render thread, jobs and the GPU, and `waits` names the longest waits. `worstFrames` tells which frame of each lap took longest and why. `host` records how fast the computer ran and how many cores other programs used and how full the GPU memory was, and `profile-diff` notes a difference. `loggedErrors` counts the errors and exceptions of each lap, which `profile-diff` notes too, because work cut short by an exception looks faster. The versions of all packages are saved, and `profile-diff` names those that differ. Editor code outside `execute_code`, such as a method started with `-executeMethod`, can call it too.
+- `McpSnippet.Allocations` in `execute_code` ranks the methods that allocate managed memory over a window of frames, by count and by bytes, with their callers. It also gives the garbage collections in that window, with their time, thread and enclosing markers.
+- `isuzu-unity-cli profile-diff <before> <after>` compares two such measurements, largest change first, and marks the changes that are within the spread between laps. It also takes times measured by other tools, and `--before` and `--after` add files from further starts of Unity to a side.
+- `execute_code` snippets have `System.IO` imported, so `File` and `Path` no longer need the full name.
+- `render_sheet` puts several images side by side on one sheet and can crop the same region from each, so captures can be compared by eye without Python or any other tool outside Unity.
+- `isuzu-unity-cli verify --test --baseline <file>` fails only on tests that did not already fail in an earlier run. The file is what `verify --test --raw` printed for that run. Earlier failures are told apart into those that passed now and those that did not run.
+- `isuzu-unity-cli test-results <file>...` shows what failed and why in the XML files Unity's own `-runTests` wrote, without an Editor. `--baseline` tells new failures from earlier ones, `--known` leaves out those listed with a reason, and `--expect` fails when a test that should have run did not.
+- `render_profile_frame` takes `top` and ranks the markers that cost most, without knowing their names: the main thread by self and by total time, the other threads by self time, and the GPU. Each carries its calls per frame.
+
+### Changed
+- `execute_code` calls private and internal types and members directly, on Mono and on CoreCLR. A snippet that names one is compiled a second time with every member visible, so internal API such as `UnityEditor.VFX` needs neither reflection nor an assembly in the project. This replaces the hint that spelled out the reflection call.
+- The agent skill has a Bash template beside the PowerShell one. It stops at the first failed call, including one whose output goes through a pipe, which Bash otherwise reads as a success.
+- The agent skill checks a recorded movie with Unity's own `VideoPlayer` instead of ffmpeg, and tells the agent not to reach for Python or jq. Nothing outside the CLI and the package has to be installed.
+- `render_compare`, `render_sheet` and depth captures read the pixels in place instead of copying each image. Comparing two 4K images allocates about 63 MB less and takes 95 ms instead of 262 ms, or 186 ms instead of 1,169 ms when every pixel differs. The reported values are unchanged.
+- The server no longer allocates on every Editor update while it is idle.
+- The CLI now handles `render_compare`, and `render_sheet` when `save_path` is set, itself instead of sending them to the Editor. They no longer block the main thread and work while the Editor is compiling or closed. Comparing two 4K images from the CLI takes 17 ms instead of 103 ms, and a sheet of six takes 47 ms instead of 544 ms. The numbers and pixels are the same as over MCP. Relative paths still need an open Editor, and images other than 8-bit RGB or RGBA PNGs still go to it.
+- `open` on a project without the package now shows the line to add to its `Packages/manifest.json`, and a headless Editor that closed because its packages did not resolve is reported with Unity's reasons.
+- A log line that repeats in a row appears once in the `output` of `execute_code`, followed by its count, such as `(x11)`.
+- `render_profile_frame` reports `codeOptimization`, and warns when it is `debug`: the Editor then runs C# unoptimized, and script times read higher than in Release.
+- `render_profile_frame` and `McpSnippet.Measure` report `renderingThreading`, and warn when an Editor without a window renders on the main thread. Its main thread times then include what the render thread does in an open Editor.
+- GPU times in `render_profile_frame` are right in an Editor without a window. Unity could read them before the GPU had finished, which left zeros or impossible times, so both `render_profile_frame` and `McpSnippet.Measure` now wait for the frame before last in such an Editor. A GPU time is also no longer halved when the Editor closes two GPU frames for one frame of the game.
+- `top` in `render_profile_frame` and `McpSnippet.Measure` no longer time single draws and dispatches on the GPU. In a scene with thousands of draws they used up the timestamps Unity has, and the GPU times of the passes were lost or credited to another marker.
+- `test_results` lists failures before skipped tests when it reaches its limit, so skipped tests cannot push a failure out of the reply. `verify --raw` adds the `fullName` of each failure.
+- `--help` after a command shows only that command, and `call <tool> --help` shows the arguments of the tool. Both printed the whole help.
+- `call` names `--wait-timeout` when a tool refuses `--timeout`, and when the wait for a job runs out.
+- A main thread that is busy for more than 5 seconds is reported as inside a tool call when it is, and as `call` in `blockedBy`. Every such stop used to read as a possible dialog.
+- The x64 binaries of the CLI need a processor with SSE4.2: Intel from about 2009, AMD from about 2011 to 2013 depending on the line.
+- `call` no longer reports a stalled main thread or a progress window while it waits for a job. If the wait runs out, it still says what held the Editor.
+- `health` answers `state` as `starting` until the Editor's main thread has run once, `busy` while a dialog, a progress window or a call holds it, and `running` otherwise. It said `running` from the moment the server listened, which is before the project has finished opening.
+- `test_results` carries a `message` when a run ended without running any test, naming the filter that matched nothing. `verify` names it too, and still exits 1.
+- The agent skill gives the snippet that waits for shaders to compile.
+- The agent skill says to run `u verify` after editing a C# file. An Editor that is not focused does not compile on its own, and agents ended bug fixes with the old code still running.
+
+### Fixed
+- Installed from Git beside `com.unity.memoryprofiler`, the package shared an asset GUID with it. Unity ignored one of the package's scripts and resolved others to the wrong classes, so the saved preferences were not read and every domain reload logged `is missing the class attribute 'ExtensionOfNativeClass'`. The six GUIDs of that kind are now random.
+- `render_sheet` read every image before it refused a sheet that was too tall.
+- `call <tool> -- <arguments>` dropped everything after `--`. It is refused now.
+- On Windows, `--project <path>` and the working directory did not match an Editor opened through an 8.3 short path such as `C:/Users/LONGNA~1/...`, which is what `%TEMP%` holds for a long user name. `wait` then ran until its timeout with the Editor open.
+- `call` reported only the first thing that held the Editor while it waited, so a dialog that opened after a stall was not mentioned until the wait ran out. A dialog that needs an answer is now reported as soon as it appears.
+- `verify` printed a progress window again each time the seconds in its title changed ("busy for 10s"). It is printed once.
+- A client that closed its connection before the reply was written left `[McpHttpServer] Request error` in the Console, and `verify` counted it as an error of the project.
+
 ## [4.5.0] - 2026-12-21
 
 ### Added

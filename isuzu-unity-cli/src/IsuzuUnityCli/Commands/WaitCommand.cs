@@ -18,7 +18,8 @@ public static class WaitCommand
     public static async Task<int> Run(
         ParsedArgs parsed,
         CommandContext context,
-        int pollIntervalMs = 250)
+        int pollIntervalMs = 250,
+        Func<string?>? gaveUp = null)
     {
         var timeout = Seconds(parsed.Option("timeout"), 300);
         var raw = parsed.HasFlag("raw");
@@ -47,6 +48,13 @@ public static class WaitCommand
                     // Not open yet, or between the descriptor a reload removes and the one it
                     // writes. Several Editors to choose from is the one refusal waiting cannot fix.
                     why = e.Message;
+
+                    if (gaveUp?.Invoke() is { } reason)
+                    {
+                        context.Err.WriteLine(reason);
+                        return 1;
+                    }
+
                     await Task.Delay(pollIntervalMs, deadline.Token);
                     continue;
                 }
@@ -88,6 +96,12 @@ public static class WaitCommand
                     // The listener is down while the domain reloads, which is what is being waited out.
                     hold = null;
                     why = e.Message;
+
+                    if (gaveUp?.Invoke() is { } reason)
+                    {
+                        context.Err.WriteLine(reason);
+                        return 1;
+                    }
                 }
 
                 // A dialog is the one thing that will not pass, so it is said while there is
@@ -163,16 +177,20 @@ public static class WaitCommand
             return 0;
         }
 
-        JsonOutput.Print(
-            context.Out,
-            new JsonObject
-            {
-                ["ready"] = true,
-                ["project"] = instance.ProjectName,
-                ["unity"] = Text((health as JsonObject)?["unity"]) ?? instance.UnityVersion,
-                ["waitedSec"] = Math.Round(waited.TotalSeconds, 1),
-            },
-            context.Indented);
+        var ready = new JsonObject
+        {
+            ["ready"] = true,
+            ["project"] = instance.ProjectName,
+            ["unity"] = Text((health as JsonObject)?["unity"]) ?? instance.UnityVersion,
+            ["waitedSec"] = Math.Round(waited.TotalSeconds, 1),
+        };
+
+        if (instance.Headless)
+        {
+            ready["headless"] = true;
+        }
+
+        JsonOutput.Print(context.Out, ready, context.Indented);
         return 0;
     }
 
@@ -181,7 +199,7 @@ public static class WaitCommand
         message.Contains("Several Editors", StringComparison.Ordinal)
         || message.Contains("more than one", StringComparison.OrdinalIgnoreCase);
 
-    private static double Seconds(string? value, double fallback)
+    internal static double Seconds(string? value, double fallback)
     {
         if (value is null)
         {

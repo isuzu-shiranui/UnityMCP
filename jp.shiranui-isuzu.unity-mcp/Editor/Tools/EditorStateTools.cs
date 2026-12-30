@@ -2,11 +2,12 @@ using Newtonsoft.Json.Linq;
 
 using UnityMCP.Editor.Core;
 using UnityMCP.Editor.Core.Attributes;
+using UnityMCP.Editor.Handlers;
 
 namespace UnityMCP.Editor.Tools
 {
     /// <summary>
-    /// Whether the Editor can answer anything right now.
+    /// Whether the Editor can answer anything right now, and closing it.
     /// </summary>
     /// <remarks>
     /// Every other tool here runs on the Editor's main thread, so while an import or a modal
@@ -44,6 +45,21 @@ namespace UnityMCP.Editor.Tools
             }
 
             return server.HealthPayload();
+        }
+
+        [McpTool(
+            "editor_quit",
+            "Close this Unity Editor. Refuses, naming each, when a scene, prefab or window has unsaved changes, " +
+            "when it is in play mode, or when a test run is in progress. Modified assets are saved on the way out. " +
+            "Close only an Editor you opened yourself or were asked to close: after this no tool answers until " +
+            "someone opens the project again. From a shell, 'isuzu-unity-cli close' also waits until Unity has gone.",
+            Idempotency = McpIdempotency.Unsafe,
+            Group = McpToolGroups.Diagnostics)]
+        public static JObject Quit(
+            [McpArg("discard", "Close anyway, and lose the unsaved changes the refusal names.")]
+            bool discard = false)
+        {
+            return EditorQuit.Request(discard);
         }
     }
 }

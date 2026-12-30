@@ -82,7 +82,17 @@ namespace UnityMCP.Editor.Tools
                              "says where in the frame it landed, as fractions from 0 to 1. Takes " +
                              "the 'game' and 'scene' views only: a panel view is captured from the " +
                              "window rather than rendered through a camera.")]
-            string focus = null)
+            string focus = null,
+            [McpArg("position", "World position to render from, as {x, y, z}. The camera is put back " +
+                                "after every render, so the scene keeps its own framing. This and " +
+                                "the three below apply to 'game' and 'scene' only.")]
+            JObject position = null,
+            [McpArg("look_at", "World point to aim at, as {x, y, z}. Not together with rotation.")]
+            JObject lookAt = null,
+            [McpArg("rotation", "World rotation in degrees, as {x, y, z}.")]
+            JObject rotation = null,
+            [McpArg("fov", "Vertical field of view in degrees, for a perspective camera.")]
+            float? fov = null)
         {
             var request = ToolArgs.Of(
                 ("view", view),
@@ -92,7 +102,13 @@ namespace UnityMCP.Editor.Tools
                 ("savePath", savePath),
                 ("camera", camera),
                 ("focus", focus),
-                ("renderAt", renderAt));
+                ("renderAt", renderAt),
+                ("position", position),
+                ("lookAt", lookAt),
+                ("rotation", rotation),
+                ("fov", fov));
+
+            var pose = ScreenshotCapture.CameraPose.Read(request, view);
 
             if (warmupFrames < 0 || warmupFrames > ScreenshotCapture.MaxWarmupFrames)
             {
@@ -117,6 +133,9 @@ namespace UnityMCP.Editor.Tools
                     {
                         return new JObject { ["error"] = refusal };
                     }
+
+                    pose.RefuseIfUnusable(shot.Value.Camera);
+                    shot = shot.Value.From(pose);
                 }
 
                 return new DeferredToolResult(FrameSequencer.Run(
@@ -142,7 +161,8 @@ namespace UnityMCP.Editor.Tools
             "placed in a method body, so use `return <expr>;` to surface a result; a using directive " +
             "is a compile error there. System, System.Collections, System.Collections.Generic, " +
             "System.Linq, System.Reflection, System.Threading.Tasks, UnityEngine and UnityEditor are already " +
-            "imported, so write only other types in full. Full Editor API access, " +
+            "imported, so write only other types in full. Private and internal members can be called " +
+            "like public ones. Full Editor API access, " +
             "including destructive operations, so read before you write. " +
             "Identical snippets are compiled once and reused; pass changing values through args " +
             "(read as args[\"name\"]) so the snippet stays the same. Top-level await works: " +

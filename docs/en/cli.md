@@ -20,7 +20,12 @@ isuzu-unity-cli call <tool> [...]        # invoke a tool
 isuzu-unity-cli verify [...]             # recompile, test and summarise in one call
 isuzu-unity-cli jobs [id]                # list jobs, or report one by id
 isuzu-unity-cli jobs <id> --wait         # poll until it ends, then print its last answer
+isuzu-unity-cli open [<folder>]          # open a project in Unity and wait until it is ready
+isuzu-unity-cli close [<folder>]         # close that project's Unity and wait until it has gone
 isuzu-unity-cli wait [--timeout <s>]     # return once the Editor would answer a call
+isuzu-unity-cli gpu [--wait]             # GPU load, memory and processes, or wait until it is free
+isuzu-unity-cli profile-diff <a> <b>     # compare two measurements, largest change first
+isuzu-unity-cli test-results <file>...   # what failed and why, from the XML -runTests wrote
 isuzu-unity-cli setup [--mcp] [...]      # install the skill and register the MCP endpoint
 isuzu-unity-cli doctor [--fix]           # what is installed, where, and what is stale
 isuzu-unity-cli update [--dry-run]       # bring the CLI and every project's package up together
@@ -54,12 +59,23 @@ Words left after the tool name that are not part of a `--name value` pair are no
 
 - `play_mode_play` and `play_mode_stop` ask `play_mode_status` until the change of mode has finished, domain reload included, and print that status. If the Editor did not enter play mode (compile errors, for example), the call prints `error [play_refused]` with the reason and exits 1.
 - A call that returns a job id waits for the job and prints its result.
-- `--wait-timeout <seconds>` sets how long to wait: 60 seconds for play mode and 120 for a job by default. The work goes on in the Editor when the wait runs out, and the call exits 4.
+- When `asset_refresh` sets off a script compile, the call waits for the compile and the domain reload to end. If the scripts do not compile, it prints `error [compile_failed]` and exits 1.
+- `--wait-timeout <seconds>` sets how long to wait: 60 seconds for play mode, 120 for a job and 300 for a compile by default. The work goes on in the Editor when the wait runs out, and the call exits 4.
 - `--no-wait` prints the first answer and returns.
 
 JSON is indented in a terminal and packed when the output is piped or redirected. `--compact` packs it in a terminal too.
 
+`render_compare`, and `render_sheet` when `save_path` is set, run inside the CLI instead of being sent to the Editor. They only read and write image files, so they work while the Editor is compiling or closed, and the numbers and pixels are the same as over MCP. Relative paths are resolved against the project folder, so they still need an Editor with that project open. Images other than 8-bit RGB or RGBA PNGs, such as JPGs, also go to the Editor.
+
 Pass C# snippets with `--file`. Passing a snippet through both a shell and a JSON encoder loses the backslashes in its string literals. The result is a compile error inside generated source that the caller never sees. `--file` sends the snippet base64-encoded and avoids both layers.
+
+With `--bare`, `execute_code` prints only the value the snippet returned: a string without quotes or escapes, anything else as JSON. Whatever else the reply carries, such as log `output` or `unsavedScenes`, goes to stderr. A failed snippet prints nothing on stdout and exits 1.
+
+```bash
+count=$(isuzu-unity-cli call execute_code --bare --file count.cs)
+```
+
+In Bash, a pipeline exits with the code of its last command. Use `set -o pipefail`, or take the output into a variable as above, so that a failed call is not read as a success.
 
 ## Project selection
 
@@ -122,6 +138,8 @@ isuzu-unity-cli verify --test                # also run the EditMode suite and l
 isuzu-unity-cli verify --test --filter Foo   # narrow the tests (also --assembly / --category)
 isuzu-unity-cli verify --no-compile --test   # skip the compile, tests only
 isuzu-unity-cli verify --raw                 # the summary as JSON
+isuzu-unity-cli verify --test --raw > before.json     # save what fails now
+isuzu-unity-cli verify --test --baseline before.json  # only new failures decide the result
 ```
 
 The Editor's server goes down during the compile. `verify` expects the connection errors in that window and waits. It re-reads the descriptor before continuing. `--timeout` defaults to 300 seconds.
@@ -129,6 +147,8 @@ The Editor's server goes down during the compile. `verify` expects the connectio
 The first five compile errors are printed with their line and one line of source either side.
 
 With `--test`, a completed run containing failed or inconclusive tests exits 1. A run that matched no test prints `tests: none matched` and exits 1, so a mistyped filter is not taken for a pass. Skipped tests alone do not fail verification. The counts cover the whole run, even when the Editor limits the returned details. In `--raw` output, `tests.ranAny` says whether any test ran, `tests.inconclusive` reports the inconclusive count and `tests.truncated` indicates that the details are incomplete; `tests.failures` contains only the non-success details returned by the Editor, excluding skipped tests.
+
+`--baseline <file>` takes what an earlier `verify --test --raw` printed, and the tests that failed in it no longer decide the result. Only new failures are listed; the known ones are given as a count. Tests that failed then and are not among the failures now are named too: as `fixed` when they passed, and as `did NOT run now` when a filter left them out or they were skipped. The latter may still be broken, and do not change the exit code. Tests are matched by full name. The Editor names at most 200 failures, and a run with more than that exits 1. With `--raw`, `tests.baseline` holds `new`, `known`, `fixed`, `notRun` and `unnamed`.
 
 When the token is rejected, the descriptor is read again as well. If the token there has not changed, it keeps reading for 15 seconds, then stops with exit code 3. With `--raw`, a summary of the steps that ran is still printed, with `ok: false`.
 
@@ -150,6 +170,62 @@ Work slower than `syncWaitMs` (3 seconds by default) returns a job id instead of
 
 `--timeout <seconds>` (300 by default) gives up waiting. The job itself keeps running in the Editor.
 
+## open
+
+`open` opens a project in Unity and returns once the Editor is ready to accept calls. Without a folder it opens the project that contains the working directory.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame"
+```
+
+It starts only the version named in `ProjectSettings/ProjectVersion.txt`. Opening a project in another version converts it, so when that version is not installed the command lists the ones that are and stops. Unity is looked for in the Hub's default install folder, the folder chosen in the Hub, and the Editors added to the Hub by hand.
+
+An Editor that already has the project open is waited for, not started again. A project without the package is not started, because its Editor would never answer.
+
+When Unity did not close properly, it leaves backups of unsaved scenes in `Temp/__Backupscenes`. The next start then stops at a dialog that asks whether to keep them, before the server is up, and a headless start deletes them without asking. `open` moves them to `Logs/SceneBackups/<time>` first and prints where. To open one, copy it into `Assets` with the extension `.unity`.
+
+`--timeout` defaults to 600 seconds. Unity stays open when it runs out. The exit codes are those of `wait`, plus 1 when Unity closed before it was ready and 3 when the version is not installed.
+
+Unity's own launch arguments go after `--` and are passed through as they are.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" -- -desiredWorkerCount 2
+```
+
+`-projectPath`, `-createProject`, `-batchmode` and `-quit` are refused because they conflict with what `open` does, and so is `-logFile` with `--headless`. The arguments have no effect if the Editor is already open.
+
+### Headless
+
+`--headless` opens the project without a window, for automation that needs no screen and for checks behind other work.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" --headless
+isuzu-unity-cli close "/work/UnityProjects/MyGame"
+```
+
+Without windows there is no Scene view or Editor panel to capture. The game view renders, and `position` and `look_at` move its viewpoint. Dialogs are not shown, and Unity goes on with the default answer. Play mode runs at about 60 frames a second.
+
+By default Unity has no render thread without a window and renders on the main thread. To measure times like those of an open Editor, start it with `-force-gfx-mt`, or with `-force-gfx-jobs split` or `-force-gfx-jobs native` if the project uses graphics jobs.
+
+```bash
+isuzu-unity-cli open "/work/UnityProjects/MyGame" --headless -- -force-gfx-mt -releaseCodeOptimization
+```
+
+- Unity does not start headless while scripts do not compile. `open` prints the errors and exits 1.
+- The log is `Logs/isuzu-unity-cli-headless.log` in the project.
+- The package has to be 4.6.0 or later. An older one would never answer, so `open` stops before starting Unity.
+- The Editor runs until it is closed. Use `close` when you are done.
+
+## close
+
+`close` closes the Unity that has a project open and returns once the process has gone. It works with and without a window.
+
+It refuses, and says why, when a scene, prefab or window has unsaved changes, in play mode, and during a test run. `--discard` closes anyway and loses them. Unity saves modified assets on the way out.
+
+It closes only the project given as a folder, with `--project`, or around the working directory. The only Editor running is not closed unless one of these means it.
+
+`--timeout` defaults to 120 seconds, and Unity is not killed when it runs out. Exit codes: 0 closed, 1 refused, 2 an option is wrong or no project was named, 3 no Editor has the project open, 4 not gone in time. With 5, a dialog is waiting for an answer, and 6, compiling, importing or inside another call, the request to close was not sent.
+
 ## wait
 
 `wait` returns once the Editor would answer a call. It goes between starting Unity, or changing a script, and the next call.
@@ -164,6 +240,77 @@ It waits out four things: an Editor that is not open yet, a server that is down 
 A dialog is named on stderr, with its title and buttons, as soon as it is seen, so it can be answered before the time is up. Once it is answered the wait carries on and ends with 0.
 
 Exit codes: 0 ready, 2 an option is wrong, 3 no Editor appeared, 4 not ready in time, 5 a dialog is waiting for an answer, 6 compiling, importing or inside another call. Several running Editors with nothing to choose between them stops with 3 at once, because waiting does not resolve it.
+
+## gpu
+
+`gpu` shows, for each graphics card, its load, its dedicated and shared memory and the processes using it, and how much commit the machine has left. It needs no Editor. Windows only.
+
+```bash
+isuzu-unity-cli gpu                              # as it is now
+isuzu-unity-cli gpu --wait                       # until the load is below 20%
+isuzu-unity-cli gpu --wait --free-memory 4000    # and 4,000 MB of dedicated memory are free
+isuzu-unity-cli gpu --wait --free-commit 60000   # and the machine can commit 60,000 MB more
+```
+
+Put `--wait` before a measurement or a capture to let a game or another measurement finish. It checks once a second and exits 0 after 5 checks in a row meet the conditions.
+
+- `--below <percent>`: a load under this counts as free. Defaults to 20.
+- `--free-memory <MB>`: also require this much free dedicated memory.
+- `--free-commit <MB>`: also require this much free commit on the machine. Before opening another large project, give what its Editor uses plus a margin. What Editors already running will still take is not counted.
+- `--adapter <name>`: only the cards whose name contains this. Without it, every card has to be free.
+- `--timeout <seconds>`: how long to wait. Defaults to 300.
+
+The load is that of the busiest engine, as in Task Manager. `processes` lists up to 8 processes with a load of 1% or more, or 100 MB of dedicated memory or more, busiest first.
+
+Exit codes: 0 shown or free, 1 the counters cannot be read, 2 an option is wrong, 4 not free in time. With 4, stderr says what was still in use.
+
+## profile-diff
+
+`profile-diff` compares two measurements and lists the largest changes first. It needs no Editor.
+
+```bash
+isuzu-unity-cli profile-diff Logs/before.json Logs/after.json
+isuzu-unity-cli profile-diff Logs/before.json Logs/after.json --by total --top 50
+isuzu-unity-cli profile-diff before-1.json after-1.json --before before-2.json --after after-2.json
+```
+
+The files are what [`McpSnippet.Measure`](async-snippets.md) saved. Times taken by a script of your own work too, as `{"name": [ms of lap 1, lap 2, lap 3]}`.
+
+- `deltaMs`: the difference between the medians over the laps. Negative is faster after.
+- `noiseMs`: how far apart the laps of one file are, slowest minus fastest. The larger of the two files.
+- `withinNoise`: true when the change is no larger than `noiseMs`, so it cannot be put down to the change.
+- `frameMsWithoutFileClosing`: frame times without the time the Editor spent closing files, when both sides have them.
+- `mainThread`: how [what the main thread spent a frame on](async-snippets.md) changed. It tells why a cheaper GPU marker did not shorten the frame.
+- `host`: [what the computer was like](async-snippets.md) during both. `notes` says so when a fixed calculation took over 10% more or less time, or other programs used over one core more or less, or when over 99% of the GPU memory was in use during a lap.
+- `loggedErrors`: if a side logged errors or exceptions while it was measured, `notes` gives their number and message, because work that an exception cut short looks faster.
+- Package versions: `notes` lists the packages that differ. When versions are switched within one project, machine code of the other version left in `Library/BurstCache` can be used. Delete `BurstCache` when switching, before measuring.
+- `calls`: calls per frame, and how they changed.
+
+Starting Unity again changes times even when nothing else did, and the laps of a single start leave that out of `noiseMs`. When before and after are measured in different starts, measure each in two starts or more and pass the further files with `--before` and `--after`, as often as needed. The laps of all files of one side are compared as one measurement. `notes` says so when one side has a single start.
+
+`--by total` compares the time including what a marker calls; the default, `self`, leaves that out. `--top` is how many markers to show, 20 by default. `notes` says so when code optimization or the number of frames differs between the files.
+
+Exit codes: 0 compared, 2 a file or an option is wrong.
+
+## test-results
+
+`test-results` reads the XML that Unity's `-runTests` wrote to `-testResults`, and shows the tests that failed and why. It needs no Editor. To run tests in an open Editor, use `verify --test`.
+
+```bash
+isuzu-unity-cli test-results Logs/tests.xml
+isuzu-unity-cli test-results "Logs/tests_*.xml" --baseline Logs/before.xml
+isuzu-unity-cli test-results Logs/tests.xml --filter 'Shadow.*Moving'
+```
+
+After the counts of each file come the failed tests with their message, the top of the stack trace and what the test printed. Cases that differ only in their arguments and failed with the same message are shown once, with their number. With more than 10 different failures, each takes one line. Skipped tests are counted by reason. Inconclusive tests are shown apart from failures, but count as failures for the exit code, as they do for `verify`.
+
+- `--filter <regex>`: only the tests whose full name matches, those that passed among them.
+- `--baseline <file>`: compare with an earlier result, and tell new failures from those that failed before, those `fixed` and those that `did NOT run now`. Those that failed before take one line each, with the reason when there are 10 or fewer. New failures are divided into tests that passed before and tests the earlier result does not have. A failure that took a second or more shows its time before and now. Can be repeated.
+- `--known <file>`: leave out failures whose reason is known. The file has one regular expression a line, and the reason after a `#`. Entries that passed are reported, so they can be removed.
+- `--expect <regex>`: exit 1 unless at least one matching test passed or failed. Can be repeated.
+- `--raw`: print JSON, with messages and stack traces in full.
+
+Exit codes: 0 nothing failed, 1 a test failed or a file has no tests, 2 a file or an option is wrong. Failures that `--baseline` already has or `--known` lists do not count. With `--filter`, 1 also means that no file has a matching test.
 
 ## tools
 

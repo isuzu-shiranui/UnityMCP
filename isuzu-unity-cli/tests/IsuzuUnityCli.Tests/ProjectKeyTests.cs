@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using IsuzuUnityCli.Discovery;
 using Xunit;
 
@@ -57,4 +58,37 @@ public sealed class ProjectKeyTests
         Assert.NotEqual(ProjectKey.Of("/work/Game/Assets"), ProjectKey.Of("/work/game/Assets"));
         Assert.NotEqual(ProjectKey.Of("C:/work/Game"), ProjectKey.Of("/work/Game"));
     }
+
+    [Fact]
+    public void AShortWindowsNameSharesAKeyWithTheNameItStandsFor()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var folder = Directory.CreateTempSubdirectory("isuzu long folder name ");
+
+        try
+        {
+            var buffer = new char[1024];
+            var shortPath = new string(buffer, 0, GetShortPathNameW(folder.FullName, buffer, buffer.Length));
+
+            // A volume can be set to create no short names.
+            if (!Path.GetFileName(shortPath).Contains('~'))
+            {
+                return;
+            }
+
+            Assert.Equal(ProjectKey.Of(folder.FullName), ProjectKey.Of(shortPath + "/Assets"));
+            Assert.Equal("win:c:/no such/NOSUCH~1", ProjectKey.Of("C:/no such/NOSUCH~1"));
+        }
+        finally
+        {
+            folder.Delete();
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetShortPathNameW(string longPath, [Out] char[] shortPath, int capacity);
 }

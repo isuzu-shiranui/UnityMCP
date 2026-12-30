@@ -315,6 +315,25 @@ jobs:
       # rather than displayed. A UTF-8 BOM there makes PowerShell read the leading param block as
       # an assignment and refuse the whole script, which breaks the install line the READMEs and
       # the guide print while the file still looks correct in every editor.
+      - name: Asset GUIDs are random
+        run: |
+          # A GUID typed by hand meets the same one typed by somebody else. Unity then ignores the
+          # asset when the package was installed from Git, and the scripts after it in the assembly
+          # resolve to the wrong classes.
+          python3 - <<'PY'
+          import pathlib, re, sys
+          seen, bad = {}, []
+          for meta in pathlib.Path("jp.shiranui-isuzu.unity-mcp").rglob("*.meta"):
+              guid = re.search(r"^guid: ([0-9a-f]{32})\s*$", meta.read_text(encoding="utf-8"), re.M).group(1)
+              steps = [(int(guid[i + 2], 16) - int(guid[i], 16)) % 16 for i in range(30)]
+              if max(map(steps.count, steps)) >= 14:
+                  bad.append(f"{meta}: {guid} is a sequence, not a random GUID")
+              if guid in seen:
+                  bad.append(f"{meta}: {guid} is also {seen[guid]}")
+              seen[guid] = meta
+          sys.exit("\n".join(bad) or None)
+          PY
+
       - name: Install scripts have no byte order mark
         run: |
           STATUS=0

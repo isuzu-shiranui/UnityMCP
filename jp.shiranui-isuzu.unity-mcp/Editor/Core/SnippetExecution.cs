@@ -19,10 +19,15 @@ namespace UnityMCP.Editor.Core
     {
         private static readonly AsyncLocal<SnippetExecution> Ambient = new();
         private static readonly List<SnippetExecution> Active = new();
+
+        /// <summary><see cref="Active"/> as an array that is never written to. Null once the list has changed.</summary>
+        private static SnippetExecution[] activeSnapshot;
         private static int activeCount;
 
         private readonly CancellationTokenSource cancellation = new();
         private readonly StringBuilder output = new();
+        private string lastLine;
+        private int lastLineCount;
         private readonly List<UnityEngine.SceneManagement.Scene> savedScenes = new();
         private Task<object> task;
         private Func<object, JObject> serialize;
@@ -50,13 +55,14 @@ namespace UnityMCP.Editor.Core
         public CancellationToken Token { get; }
         public McpMainThreadDispatcher.WorkItem Item { get; }
         public string JobId => this.Item.JobId;
-        public string Output => this.output.ToString().TrimEnd();
+        public string Output => (this.output + this.RepeatNote()).TrimEnd();
 
         public void Observe(Task<object> pending, Func<object, JObject> serializer)
         {
             this.task = pending;
             this.serialize = serializer;
             Active.Add(this);
+            activeSnapshot = null;
             Volatile.Write(ref activeCount, Active.Count);
             if (Active.Count == 1)
             {
@@ -81,14 +87,30 @@ namespace UnityMCP.Editor.Core
         {
             if (ReferenceEquals(Current, this))
             {
-                this.output.AppendLine($"[{type}] {message}");
+                var line = $"[{type}] {message}";
+                if (line == this.lastLine)
+                {
+                    this.lastLineCount++;
+                    return;
+                }
+
+                if (this.lastLine != null)
+                {
+                    this.output.AppendLine(this.RepeatNote());
+                }
+
+                this.output.Append(line);
+                this.lastLine = line;
+                this.lastLineCount = 1;
             }
         }
+
+        private string RepeatNote() => this.lastLineCount > 1 ? $" (x{this.lastLineCount})" : "";
 
         private static void Tick()
         {
             SnippetContext.Pump();
-            foreach (var execution in Active.ToArray())
+            foreach (var execution in activeSnapshot ??= Active.ToArray())
             {
                 if (execution.disposed)
                 {
@@ -210,6 +232,7 @@ namespace UnityMCP.Editor.Core
             this.Item.RequestCancellation = null;
             this.cancellation.Dispose();
             Active.Remove(this);
+            activeSnapshot = null;
             Volatile.Write(ref activeCount, Active.Count);
             if (Active.Count == 0)
             {

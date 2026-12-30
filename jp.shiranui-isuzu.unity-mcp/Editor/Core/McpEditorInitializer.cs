@@ -18,9 +18,13 @@ namespace UnityMCP.Editor.Core
         private const string SessionKeyWasRunning = "UnityMCP.WasRunning";
         private const string SessionKeyHasReloadState = "UnityMCP.HasReloadState";
 
+        /// <summary>
+        /// Starts the server in a batchmode Editor, which 'isuzu-unity-cli open --headless' passes.
+        /// </summary>
+        internal const string HeadlessArgument = "-unityMcpHeadless";
+
         static McpEditorInitializer()
         {
-            // The MCP server must only run in the main interactive Editor process.
             // AssetImportWorker / batchmode processes share the project settings and
             // would otherwise race for the same HTTP port (#13).
             if (ShouldSkipServerInCurrentProcess())
@@ -56,14 +60,15 @@ namespace UnityMCP.Editor.Core
             InitializeServer();
         }
 
-        private static bool ShouldSkipServerInCurrentProcess()
-        {
-            if (Application.isBatchMode)
-            {
-                return true;
-            }
+        private static bool ShouldSkipServerInCurrentProcess() =>
+            ShouldSkipServer(Application.isBatchMode, System.Environment.GetCommandLineArgs());
 
-            var args = System.Environment.GetCommandLineArgs();
+        /// <remarks>
+        /// An import worker is a batchmode process and is checked first, so it never starts a server
+        /// whatever arguments it was given.
+        /// </remarks>
+        internal static bool ShouldSkipServer(bool isBatchMode, string[] args)
+        {
             foreach (var arg in args)
             {
                 if (arg.IndexOf("AssetImportWorker", System.StringComparison.OrdinalIgnoreCase) >= 0)
@@ -72,8 +77,11 @@ namespace UnityMCP.Editor.Core
                 }
             }
 
-            return false;
+            return isBatchMode && !IsHeadless(args);
         }
+
+        private static bool IsHeadless(string[] args) =>
+            System.Array.Exists(args, arg => string.Equals(arg, HeadlessArgument, System.StringComparison.OrdinalIgnoreCase));
 
         private static void InitializeServer()
         {
@@ -89,6 +97,12 @@ namespace UnityMCP.Editor.Core
                 Debug.Log("[McpEditorInitializer] Initializing Unity MCP system...");
 
             var settings = McpSettings.instance;
+            var headless = IsHeadless(System.Environment.GetCommandLineArgs());
+
+            if (headless && Application.isBatchMode)
+            {
+                HeadlessPacer.Start();
+            }
 
             // Clean up any existing server
             if (McpServiceManager.Instance.TryGetService<McpHttpServer>(out var existing))
@@ -108,7 +122,7 @@ namespace UnityMCP.Editor.Core
 
             // Launch preferences apply only before a reload has recorded the user's running state.
             if (ShouldStart(SessionState.GetBool(SessionKeyHasReloadState, false),
-                wasRunning, settings.autoStartOnLaunch))
+                wasRunning, settings.autoStartOnLaunch || headless))
             {
                 try
                 {

@@ -1,8 +1,17 @@
+using System.Collections;
 using System.Linq;
 
 using Newtonsoft.Json.Linq;
 
 using NUnit.Framework;
+
+using UnityEditor;
+using UnityEditor.Compilation;
+
+using UnityEditorInternal;
+
+using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 
 using UnityMCP.Editor.Core;
 using UnityMCP.Editor.Handlers;
@@ -33,6 +42,25 @@ namespace UnityMCP.Editor.Tests
         }
 
         [Test]
+        public void OnlyUnoptimizedCodeCarriesAWarningAboutItsTimes()
+        {
+            Assert.That(FrameProfiler.OptimizationNote(CodeOptimization.Debug),
+                Does.Contain("-releaseCodeOptimization"));
+            Assert.That(FrameProfiler.OptimizationNote(CodeOptimization.Release), Is.Null);
+        }
+
+        [TestCase(true, RenderingThreadingMode.SingleThreaded, true)]
+        [TestCase(true, RenderingThreadingMode.Direct, true)]
+        [TestCase(true, RenderingThreadingMode.MultiThreaded, false)]
+        [TestCase(true, RenderingThreadingMode.NativeGraphicsJobs, false)]
+        [TestCase(false, RenderingThreadingMode.Direct, false)]
+        public void OnlyAWindowlessEditorThatRendersOnTheMainThreadIsWarnedAbout(
+            bool isBatchMode, RenderingThreadingMode mode, bool warned)
+        {
+            Assert.That(FrameProfiler.RenderThreadNote(isBatchMode, mode) != null, Is.EqualTo(warned));
+        }
+
+        [Test]
         public void FramesOutsideTheAllowedWindowAreRefusedWithTheRange()
         {
             foreach (var frames in new[] { 0, -1, 301 })
@@ -41,6 +69,42 @@ namespace UnityMCP.Editor.Tests
                 Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
                 Assert.That(thrown.Message, Does.Contain("1 to 300"));
             }
+        }
+
+        [Test]
+        public void ARankingOutsideTheAllowedLengthIsRefused()
+        {
+            foreach (var top in new[] { 0, 51 })
+            {
+                var thrown = Assert.Throws<McpToolException>(() => RenderTools.ProfileFrame(1, null, top));
+                Assert.That(thrown.Code, Is.EqualTo("invalid_params"));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ARankingNamesWhatRanAndLeavesTheProfilerAsItWas()
+        {
+            var enabled = ProfilerDriver.enabled;
+            var profileEditor = ProfilerDriver.profileEditor;
+            JObject ranked;
+
+            using (var ranking = new MarkerRanking(5))
+            {
+                var givesUpAt = EditorApplication.timeSinceStartup + 10;
+
+                while (ranking.Recorded < 5 && EditorApplication.timeSinceStartup < givesUpAt)
+                {
+                    yield return null;
+                }
+
+                ranked = ranking.Read(5);
+            }
+
+            Assert.That((int)ranked["frames"], Is.GreaterThanOrEqualTo(5));
+            Assert.That(((JArray)ranked["mainThreadBySelf"]).Count, Is.EqualTo(5));
+            Assert.That((double)ranked["mainThreadByTotal"][0]["totalMs"], Is.GreaterThan(0d));
+            Assert.That(ProfilerDriver.enabled, Is.EqualTo(enabled));
+            Assert.That(ProfilerDriver.profileEditor, Is.EqualTo(profileEditor));
         }
 
         [Test]

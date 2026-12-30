@@ -15,7 +15,7 @@
 | `inspect_list --object_path Player --component_type Transform` | Discover property paths |
 | `inspect_read --object_path Player --component_type Transform --property_path m_LocalPosition` | Read one property |
 | `inspect_write ... --json '{"property_path":"m_LocalScale","value":{"x":2,"y":2,"z":2}}'` | Write one property; a single Undo step |
-| `capture_screenshot --view scene --max_size 512` | base64 PNG |
+| `capture_screenshot --view scene --max_size 512` | PNG; `--position`, `--look_at`, `--rotation`, `--fov` render from elsewhere without moving the camera |
 | `play_mode_status` / `play_mode_play` / `play_mode_stop` | Play mode |
 | `menu_execute --menu_item "File/Save"` | Invoke a menu item |
 | `project_packages` / `project_assemblies` | Project metadata |
@@ -43,6 +43,7 @@ are not committed.
 | `gameobject_set_transform --object_path /Root/Enemy --json '{"position":{"y":2}}'` | Only the axes given are changed |
 | `gameobject_add_component --component_type Rigidbody` / `gameobject_remove_component` | Returns the component list |
 | `asset_find --type Material --folder Assets/Art --limit 20` | Then `asset_info`, `asset_move`, `asset_delete` (to the OS trash) |
+| `asset_refresh` | Imports what changed on disk; the CLI waits for the compile when a script changed |
 | `asset_create_folder --path Assets/Art/Materials` | Creates parents too; calling it twice is not an error |
 | `asset_export_package --paths Assets/Art --destination C:/tmp/art.unitypackage` | A rollback point that keeps the GUIDs, for edits Undo does not cover |
 | `scene_list` / `scene_open` / `scene_save` / `scene_create` | `scene_open` refuses over unsaved changes |
@@ -142,10 +143,48 @@ isuzu-unity-cli call play_mode_stop
 
 Check the content, not the container. Resolution, fps and frame count come from the mp4 header
 and say nothing about whether anything moved. A frozen render still reports the full frame count.
-Decode the frames and count the distinct ones:
+Save this as `video.cs` and run it in play mode, where Unity's own `VideoPlayer` decodes the file.
+`0 changes` means nothing moved:
 
 ```bash
-ffmpeg -v error -i out.mp4 -vf scale=160:90 f_%03d.png   # as many distinct frames as frames means it moved
+isuzu-unity-cli call play_mode_play
+isuzu-unity-cli call execute_code --bare --file video.cs --args.path C:/tmp/out.mp4   # 14 changes in 60 frames: played to the end
+isuzu-unity-cli call play_mode_stop
+```
+
+```csharp
+if (!File.Exists((string)args["path"])) return "no such file";
+var go = new GameObject("VideoCheck");
+var player = go.AddComponent<UnityEngine.Video.VideoPlayer>();
+var small = new RenderTexture(64, 36, 0);
+var read = new Texture2D(64, 36, TextureFormat.RGB24, false);
+byte[] last = null;
+int frames = 0, changes = 0;
+string end = null;
+player.audioOutputMode = UnityEngine.Video.VideoAudioOutputMode.None;
+player.renderMode = UnityEngine.Video.VideoRenderMode.APIOnly;
+player.sendFrameReadyEvents = true;
+player.errorReceived += (_, message) => end = message;
+player.loopPointReached += _ => end = "played to the end";
+player.frameReady += (source, _) =>
+{
+    Graphics.Blit(source.texture, small);
+    RenderTexture.active = small;
+    read.ReadPixels(new Rect(0, 0, 64, 36), 0, 0);
+    RenderTexture.active = null;
+    var now = read.GetRawTextureData();
+    frames++;
+    // Compression alone moves a still picture by a few levels.
+    if (last != null && !now.Where((b, i) => Math.Abs(b - last[i]) > 24).Any()) return;
+    if (last != null) changes++;
+    last = now;
+};
+player.url = (string)args["path"];
+player.Play();
+var limit = Time.realtimeSinceStartup + 60;
+while (end == null && Time.realtimeSinceStartup < limit) await McpSnippet.Frames(1);
+UnityEngine.Object.Destroy(go);
+return $"{changes} changes in {frames} frames: {end ?? "stopped after 60 s"}";
 ```
 
 One failure mode looks like "the tool did nothing": Play Mode defers script compilation. Unity

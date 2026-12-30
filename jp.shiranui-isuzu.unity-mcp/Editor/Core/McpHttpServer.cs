@@ -33,7 +33,7 @@ namespace UnityMCP.Editor.Core
         /// answer for an assembly that is not loaded from a package, and CI checks that it too
         /// stays in step.
         /// </remarks>
-        private const string FallbackVersion = "4.5.0";
+        private const string FallbackVersion = "4.6.0";
 
         internal static string ProtocolVersion
         {
@@ -191,7 +191,11 @@ namespace UnityMCP.Editor.Core
 
             this.loopWaker = new EditorLoopWaker(() => this.dispatcher.PendingCount > 0
                 || FrameSequencer.ActiveCount > 0 || SnippetExecution.ActiveCount > 0);
-            this.dispatcher.WorkQueued = this.loopWaker.Demand;
+            this.dispatcher.WorkQueued = () =>
+            {
+                HeadlessPacer.Signal();
+                this.loopWaker.Demand();
+            };
             FrameSequencer.Started += this.loopWaker.Demand;
             SnippetExecution.Started += this.loopWaker.Demand;
             this.dispatcher.Pumped = this.mainThread.MarkPumped;
@@ -464,7 +468,8 @@ namespace UnityMCP.Editor.Core
                 this.PreferredPort,
                 this.authToken,
                 ProtocolVersion,
-                McpStreamableHttpEndpoint.SupportedProtocolVersions);
+                McpStreamableHttpEndpoint.SupportedProtocolVersions,
+                Application.isBatchMode);
         }
 
         /// <summary>
@@ -526,6 +531,47 @@ namespace UnityMCP.Editor.Core
             var request = context.Request;
             var response = context.Response;
 
+            try
+            {
+                this.RouteRequest(request, response);
+            }
+            catch (ObjectDisposedException) when (!this.running)
+            {
+                // The listener closed under a request that was already in flight, which is what
+                // a domain reload looks like from here. Logging it would put an error in the
+                // console on every script compile, and console_read_logs would hand it to the
+                // agent as if the project had failed.
+            }
+            catch (Exception e) when (IsClientDisconnect(e))
+            {
+                // Nobody is left to answer, and nothing in the project failed. The console is
+                // read as the project's own errors, so this only goes to the detailed log.
+                if (DetailedLogs)
+                {
+                    this.dispatcher.Log($"[McpHttpServer] Client went away before the reply was written: {e.Message}");
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[McpHttpServer] Request error: {e.Message}");
+                try
+                {
+                    this.WriteEnvelope(response, 500, null, errorCode: "internal_error", errorMessage: e.Message);
+                }
+                catch
+                {
+                    // Response may already be closed
+                }
+            }
+        }
+
+        /// <summary>Whether a request failed because the connection to its client is gone.</summary>
+        /// <remarks>Mono's listener reports it as an IOException around a SocketException.</remarks>
+        internal static bool IsClientDisconnect(Exception e) =>
+            e is HttpListenerException || (e is IOException && e.InnerException is SocketException);
+
+        private void RouteRequest(HttpListenerRequest request, HttpListenerResponse response)
+        {
             // No Access-Control-Allow-Origin. Sending "*" would let any web page the user has
             // open POST to /tools/execute_code and run arbitrary C# in their Editor. Omitting
             // the header makes the browser refuse to hand the response to page script, and the
@@ -550,77 +596,55 @@ namespace UnityMCP.Editor.Core
                 return;
             }
 
-            try
+            var path = request.Url.AbsolutePath.TrimEnd('/');
+            var method = request.HttpMethod;
+
+            if (DetailedLogs)
             {
-                var path = request.Url.AbsolutePath.TrimEnd('/');
-                var method = request.HttpMethod;
-
-                if (DetailedLogs)
-                {
-                    // Buffered rather than logged directly: Debug.Log takes a Unity-internal
-                    // lock, and taking it from the request path would couple every response to
-                    // whatever the main thread is doing — the opposite of what off-thread
-                    // endpoints exist for.
-                    this.dispatcher.Log($"[McpHttpServer] {method} {path}");
-                }
-
-                if (path == "/mcp")
-                {
-                    this.HandleMcp(request, response);
-                    return;
-                }
-
-                // Job and tool routes carry a name in the path, so they are matched before
-                // the exact-match switch below.
-                if (path.StartsWith("/jobs/", StringComparison.Ordinal))
-                {
-                    this.HandleJobById(response, path, method);
-                    return;
-                }
-
-                if (path.StartsWith("/tools/", StringComparison.Ordinal))
-                {
-                    this.HandleToolCall(request, response, path, method);
-                    return;
-                }
-
-                switch (path)
-                {
-                    case "/health":
-                        this.HandleHealth(response);
-                        break;
-
-                    case "/jobs" when method == "GET":
-                        this.WriteEnvelope(response, 200, new JObject { ["jobs"] = this.jobs.ToJson() });
-                        break;
-
-                    case "/tools" when method == "GET":
-                        this.HandleToolCatalog(request, response);
-                        break;
-
-                    default:
-                        this.WriteEnvelope(response, 404, null, errorCode: "handler_not_found", errorMessage: $"Unknown endpoint: {method} {path}");
-                        break;
-                }
+                // Buffered rather than logged directly: Debug.Log takes a Unity-internal
+                // lock, and taking it from the request path would couple every response to
+                // whatever the main thread is doing — the opposite of what off-thread
+                // endpoints exist for.
+                this.dispatcher.Log($"[McpHttpServer] {method} {path}");
             }
-            catch (ObjectDisposedException) when (!this.running)
+
+            if (path == "/mcp")
             {
-                // The listener closed under a request that was already in flight, which is what
-                // a domain reload looks like from here. Logging it would put an error in the
-                // console on every script compile, and console_read_logs would hand it to the
-                // agent as if the project had failed.
+                this.HandleMcp(request, response);
+                return;
             }
-            catch (Exception e)
+
+            // Job and tool routes carry a name in the path, so they are matched before
+            // the exact-match switch below.
+            if (path.StartsWith("/jobs/", StringComparison.Ordinal))
             {
-                Debug.LogError($"[McpHttpServer] Request error: {e.Message}");
-                try
-                {
-                    this.WriteEnvelope(response, 500, null, errorCode: "internal_error", errorMessage: e.Message);
-                }
-                catch
-                {
-                    // Response may already be closed
-                }
+                this.HandleJobById(response, path, method);
+                return;
+            }
+
+            if (path.StartsWith("/tools/", StringComparison.Ordinal))
+            {
+                this.HandleToolCall(request, response, path, method);
+                return;
+            }
+
+            switch (path)
+            {
+                case "/health":
+                    this.HandleHealth(response);
+                    break;
+
+                case "/jobs" when method == "GET":
+                    this.WriteEnvelope(response, 200, new JObject { ["jobs"] = this.jobs.ToJson() });
+                    break;
+
+                case "/tools" when method == "GET":
+                    this.HandleToolCatalog(request, response);
+                    break;
+
+                default:
+                    this.WriteEnvelope(response, 404, null, errorCode: "handler_not_found", errorMessage: $"Unknown endpoint: {method} {path}");
+                    break;
             }
         }
 
@@ -969,7 +993,8 @@ namespace UnityMCP.Editor.Core
         public string RunningNotice()
         {
             var dialogs = EditorDialogs.List();
-            return MainThreadWatch.RunningNotice(dialogs.Length > 0 ? dialogs[0] : null, this.MainThreadStalledMs);
+            return MainThreadWatch.RunningNotice(
+                dialogs.Length > 0 ? dialogs[0] : null, this.MainThreadStalledMs, this.dispatcher.IsRunningWork);
         }
 
         /// <summary>
@@ -1140,6 +1165,7 @@ namespace UnityMCP.Editor.Core
         private JObject BuildHealthResponse()
         {
             var uptimeSec = (DateTime.Now - this.ConnectedSince).TotalSeconds;
+            var mainThreadHealth = this.MainThreadHealth();
 
             return new JObject
             {
@@ -1151,7 +1177,7 @@ namespace UnityMCP.Editor.Core
                 ["portMismatch"] = this.PortMismatch,
                 ["mcpUrl"] = this.McpUrl,
                 ["clientId"] = this.ClientId,
-                ["state"] = "running",
+                ["state"] = MainThreadWatch.State(this.mainThread.HasRun, (string)mainThreadHealth["blockedBy"]),
                 ["uptimeSec"] = uptimeSec,
                 ["reqCount"] = Interlocked.Read(ref this.requestCount),
                 // Both are read without touching the main thread, so they stay meaningful
@@ -1166,7 +1192,7 @@ namespace UnityMCP.Editor.Core
                 // Whether calls that need the main thread are answered promptly while the Editor
                 // is unfocused, or wait for its background tick.
                 ["loopWaker"] = this.loopWaker.IsAvailable ? (this.loopWaker.AlwaysOn ? "always" : "on-demand") : "unavailable",
-                ["mainThread"] = this.MainThreadHealth(),
+                ["mainThread"] = mainThreadHealth,
             };
         }
 
@@ -1186,7 +1212,8 @@ namespace UnityMCP.Editor.Core
                 ["dialogDetection"] = EditorDialogs.IsSupported ? "windows" : "unavailable",
                 // What the stall is, in a word a program can branch on: "dialog" is a question
                 // someone has to answer, the others end on their own or not at all.
-                ["blockedBy"] = MainThreadWatch.BlockedBy(dialogs.Length > 0 ? dialogs[0] : null, this.MainThreadStalledMs),
+                ["blockedBy"] = MainThreadWatch.BlockedBy(
+                    dialogs.Length > 0 ? dialogs[0] : null, this.MainThreadStalledMs, this.dispatcher.IsRunningWork),
             };
         }
 
