@@ -118,6 +118,21 @@ public sealed class JobsCommandTests
     }
 
     [Fact]
+    public async Task AProgressWindowThatCountsSecondsIsPrintedOnce()
+    {
+        const string tail = "This is Unity's progress window rather than a question: it clears on its own.";
+        using var server = new FakeUnityServer()
+            .Enqueue(200, Running("The Editor is showing a dialog 'Importing (busy for 11s)'. " + tail))
+            .Enqueue(200, Running("The Editor is showing a dialog 'Importing (busy for 12s)'. " + tail))
+            .Enqueue(200, Completed);
+
+        var (context, _, error) = Context(server);
+
+        Assert.Equal(0, await Jobs(context, "j1", "--wait"));
+        Assert.Single(error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
     public async Task ADialogAppearingAfterAPlainerNoticeIsPrinted()
     {
         using var server = new FakeUnityServer()
