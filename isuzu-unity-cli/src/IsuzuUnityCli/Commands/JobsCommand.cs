@@ -90,8 +90,8 @@ public static class JobsCommand
 
     /// <summary>
     /// Prints what holds the main thread the first time a running answer says, and again only when
-    /// a dialog appears after a plainer notice. A stall notice counts the seconds up every poll, so
-    /// printing every change would fill the terminal with the same sentence.
+    /// a question appears after a plainer notice. A stall notice or a progress window
+    /// counts the seconds up every poll, so printing every change would fill the terminal with the same sentence.
     /// </summary>
     private static string? Announce(CommandContext context, Envelope envelope, string? lastNotice)
     {
@@ -102,7 +102,9 @@ public static class JobsCommand
             return lastNotice;
         }
 
-        if (lastNotice is not null && !notice.Contains("showing a dialog", StringComparison.Ordinal))
+        if (lastNotice is not null
+            && (!notice.Contains("showing a dialog", StringComparison.Ordinal)
+                || notice.Contains("progress window", StringComparison.Ordinal)))
         {
             return lastNotice;
         }
